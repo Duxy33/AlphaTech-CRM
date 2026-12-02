@@ -73,6 +73,20 @@ jobs:
       github.event.action == 'closed'
     runs-on: ubuntu-latest
     steps:
+      - name: Validate required settings
+        run: |
+          if [ -z "${{ vars.NEON_PROJECT_ID }}" ]; then
+            echo "ERROR: NEON_PROJECT_ID repository variable is not set."
+            echo "Add it at Settings > Secrets and variables > Actions > Variables."
+            exit 1
+          fi
+          if [ -z "${{ secrets.NEON_API_KEY }}" ]; then
+            echo "ERROR: NEON_API_KEY repository secret is not set."
+            echo "Add it at Settings > Secrets and variables > Actions > Secrets."
+            exit 1
+          fi
+          echo "NEON_PROJECT_ID and NEON_API_KEY are set (values not displayed for security)."
+
       - name: Delete Neon Branch
         uses: neondatabase/delete-branch-action@v3
         with:
