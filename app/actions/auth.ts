@@ -64,14 +64,26 @@ function isSlugConstraintViolation(error: unknown): boolean {
 }
 
 /**
- * Attempts to create a Business with a specific slug. Called inside a
- * prisma.$transaction callback; the create is part of that transaction (Prisma
- * uses AsyncLocalStorage for interactive transactions). On a slug
- * unique-constraint violation the caller's transaction rejects and rolls back
- * fully — the caller is responsible for retrying a different candidate in a
- * new transaction.
+ * Returns true when a Prisma P2002 error is a duplicate on User.email. In the
+ * registration transaction User.email is the only unique email column written
+ * (Business.email is not unique), so target ["email"] is attributable to it.
+ */
+function isDuplicateEmailViolation(error: unknown): boolean {
+  if (!(error instanceof Prisma.PrismaClientKnownRequestError)) return false;
+  if (error.code !== "P2002") return false;
+  const target = (error.meta as { target?: string[] } | null)?.target;
+  return Array.isArray(target) && target.length === 1 && target[0] === "email";
+}
+
+/**
+ * Attempts to create a Business with a specific slug using the interactive
+ * transaction client `tx`, so the write belongs to the caller's transaction.
+ * On a slug unique-constraint violation the transaction rejects and rolls back
+ * fully — the caller awaits that rejection, then retries a different candidate
+ * in a fresh transaction.
  */
 async function createBusinessWithSlug(
+  tx: Prisma.TransactionClient,
   businessName: string,
   slug: string,
   industry: (typeof INDUSTRY_SLUGS)[number],
@@ -80,7 +92,7 @@ async function createBusinessWithSlug(
   email: string,
   taxRate: number,
 ): Promise<{ slug: string; business: { id: string; slug: string; name: string } }> {
-  const created = await prisma.business.create({
+  const created = await tx.business.create({
     data: {
       name: businessName,
       slug,
@@ -118,8 +130,9 @@ async function registerOneCandidate(
     slug: string;
   },
 ): Promise<{ user: { id: string; email: string; name: string; welcomeEmailSentAt: Date | null }; business: { id: string; slug: string; name: string } }> {
-  return await prisma.$transaction(async () => {
+  return await prisma.$transaction(async (tx) => {
     const { business } = await createBusinessWithSlug(
+      tx,
       input.businessName,
       input.slug,
       input.industry,
@@ -129,7 +142,7 @@ async function registerOneCandidate(
       15,
     );
 
-    const user = await prisma.user.create({
+    const user = await tx.user.create({
       data: {
         name: input.name,
         email: input.email,
@@ -138,11 +151,11 @@ async function registerOneCandidate(
       },
     });
 
-    await prisma.membership.create({
+    await tx.membership.create({
       data: { userId: user.id, businessId: business.id, role: "OWNER" },
     });
 
-    await prisma.subscription.create({
+    await tx.subscription.create({
       data: {
         businessId: business.id,
         plan: "GROWTH",
@@ -155,7 +168,7 @@ async function registerOneCandidate(
       },
     });
 
-    await prisma.automation.createMany({
+    await tx.automation.createMany({
       data: [
         {
           businessId: business.id,
@@ -183,7 +196,7 @@ async function registerOneCandidate(
       ],
     });
 
-    await prisma.notification.create({
+    await tx.notification.create({
       data: {
         businessId: business.id,
         title: `Welcome to AlphaTech, ${input.name.split(" ")[0]}`,
@@ -193,7 +206,7 @@ async function registerOneCandidate(
       },
     });
 
-    await prisma.auditLog.create({
+    await tx.auditLog.create({
       data: {
         businessId: business.id,
         userId: user.id,
@@ -323,6 +336,10 @@ export async function registerAction(formData: FormData) {
       await setActiveBusiness(result.business.id);
       redirect("/app/dashboard");
     } catch (error) {
+      // A duplicate email that slipped past the precheck (concurrent sign-up)
+      // is safely identifiable: User.email is the only unique email column the
+      // registration transaction writes, so P2002 target ["email"] is that row.
+      if (isDuplicateEmailViolation(error)) redirect("/register?error=exists");
       lastError = error;
       if (isSlugConstraintViolation(error)) continue;
       throw error;
@@ -459,8 +476,9 @@ export async function createBusinessAction(formData: FormData) {
 
   for (const slug of candidates) {
     try {
-      const { business } = await prisma.$transaction(async () => {
+      const { business } = await prisma.$transaction(async (tx) => {
         const created = await createBusinessWithSlug(
+          tx,
           businessName,
           slug,
           industry,
@@ -470,10 +488,10 @@ export async function createBusinessAction(formData: FormData) {
           15,
         );
 
-        await prisma.membership.create({
+        await tx.membership.create({
           data: { userId: user.id, businessId: created.business.id, role: "OWNER" },
         });
-        await prisma.subscription.create({
+        await tx.subscription.create({
           data: {
             businessId: created.business.id,
             plan: "GROWTH",
