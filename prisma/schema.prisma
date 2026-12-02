@@ -29,6 +29,7 @@ model User {
   platformRole  String   @default("USER") // USER | SUPER_ADMIN
   isActive      Boolean  @default(true)
   lastLoginAt   DateTime?
+  welcomeEmailSentAt DateTime?
   createdAt     DateTime @default(now())
   updatedAt     DateTime @updatedAt
 

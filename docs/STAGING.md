@@ -180,6 +180,37 @@ Logs:
 Environment variables (names only): `DATABASE_URL`, `AUTH_SECRET`, `APP_URL`,
 `OPENAI_API_KEY`, `OPENAI_BASE_URL`, `OPENAI_MODEL`.
 
+Email (staging first): `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`,
+`GOOGLE_REFRESH_TOKEN`. These power the Gmail API welcome email sent after a
+new registration. The sender is `createwithalphatech@gmail.com` — the connected
+Gmail account itself, never spoofed. Only the `gmail.send` scope is used. Set
+these in the staging server environment (not in project source) before testing
+welcome emails. Production email is enabled only with explicit approval; see
+`.env.example` for the Google Cloud Console setup steps.
+
+`User.welcomeEmailSentAt` is a nullable DateTime column added to the schema to
+deduplicate welcome emails: if the column is already set, the welcome is skipped.
+Add it to the staging PostgreSQL database with:
+
+```
+ALTER TABLE "User" ADD COLUMN "welcomeEmailSentAt" TIMESTAMP(3);
+```
+
+Staging also needs `APP_URL=https://127.0.0.1:3443` (the staging TLS endpoint)
+so the sign-in link in welcome emails points to the staging URL rather than the
+internal app port.
+
+To generate a refresh token locally, run:
+
+```
+GOOGLE_CLIENT_ID=... GOOGLE_CLIENT_SECRET=... node scripts/generate-gmail-token.mjs
+```
+
+The script starts a local loopback callback server on port 3000 (override with
+PORT), prints a Google consent URL, exchanges the returned code, prints the
+refresh token once, then exits. Set the resulting `GOOGLE_REFRESH_TOKEN` (plus
+`GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`) in the staging environment.
+
 ---
 
 ## 7. Known limitations
@@ -197,7 +228,30 @@ Environment variables (names only): `DATABASE_URL`, `AUTH_SECRET`, `APP_URL`,
   SQLite, where writers are already serialised.
 - Staging data is demo data and disposable; do not onboard real customers here.
 
-## 8. Pilot readiness
+## 8. Staging accounts
+
+Two staging accounts were added for testing. The password is **never written
+here** — it is stored only as a scrypt hash in the staging database.
+
+| Role | Email | Redirect after sign-in |
+|------|-------|-----------------------|
+| Super Admin | `createwithalphatech@gmail.com` | `/admin/dashboard` |
+| Business owner (OWNER of Alphatech) | `dubeanashe6879@gmail.com` | `/app/dashboard` |
+
+**Alphatech business:** slug `alphatech`, GROWTH plan, ACTIVE subscription.
+
+To sign in, open `https://127.0.0.1:3443/login` and use the credentials above.
+The password can be rotated by updating the `passwordHash` column directly with
+a fresh `s2$<salt>$<key>` value produced by `lib/password.ts`.
+
+Demo accounts seeded before these additions: `owner@alphatech.co.zw`,
+`admin@alphatech.co.zw`, `sales@alphatech.co.zw`, `pm@alphatech.co.zw`,
+`accounts@alphatech.co.zw`. Their passwords are recorded in
+`%TEMP%\alphatech-staging\seed-credentials.txt` (outside the project tree).
+
+---
+
+## 9. Pilot readiness
 
 The application is **staging-ready and verified on PostgreSQL**, with no critical
 or high-severity defects remaining after the two concurrency fixes. It is **not

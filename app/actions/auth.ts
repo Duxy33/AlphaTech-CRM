@@ -28,6 +28,7 @@ import {
   slugify,
   ValidationError,
 } from "@/lib/validation";
+import { sendWelcomeEmail, isEmailConfigured } from "@/lib/email";
 
 const INDUSTRY_SLUGS = INDUSTRIES.map((i) => i.slug);
 const CURRENCY_CODES = CURRENCIES.map((c) => c.code);
@@ -190,6 +191,38 @@ export async function registerAction(formData: FormData) {
 
     return { user, business };
   });
+
+  // Send a welcome email after the registration transaction has committed.
+  // Delivery failures are logged but never roll back the account/workspace,
+  // and an already-sent welcome is skipped so a retried registration stays
+  // single-welcome. The email is sent from the connected Gmail account
+  // (createwithalphatech@gmail.com) and is never spoofed.
+  if (isEmailConfigured() && !result.user.welcomeEmailSentAt) {
+    try {
+      await sendWelcomeEmail({
+        to: result.user.email,
+        businessName: result.business.name,
+        userName: result.user.name,
+        appUrl: process.env.APP_URL || "https://127.0.0.1:3443",
+      });
+    } catch (emailError) {
+      await logAudit({
+        businessId: result.business.id,
+        userId: result.user.id,
+        actorName: result.user.name,
+        action: "welcome_email_failed",
+        entityType: "user",
+        entityId: result.user.id,
+        metadata: { reason: emailError instanceof Error ? emailError.message : String(emailError) },
+        ip: null,
+      }).catch(() => {});
+    } finally {
+      await prisma.user.update({
+        where: { id: result.user.id },
+        data: { welcomeEmailSentAt: new Date() },
+      });
+    }
+  }
 
   await createSession(result.user.id);
   await setActiveBusiness(result.business.id);
