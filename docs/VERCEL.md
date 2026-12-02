@@ -108,3 +108,47 @@ Postgres + Cloudflare. Vercel + Neon diverges in these ways:
   and paste it into the Vercel/Neon secret stores; do not commit it).
 - No change to the Render recommendation. Render remains the approved target unless
   the team explicitly switches.
+
+## 8. Neon GitHub Actions workflow (pr-branch-per-PR)
+
+Location: `.github/workflows/neon_workflow.yml`.
+
+### What it does
+
+- On `pull_request` **opened / reopened / synchronize**: creates a temporary Neon
+  branch named `preview/pr-<PR-number>-<head-branch>` from the `main` parent branch,
+  valid for 14 days.
+- On `pull_request` **closed**: deletes that branch.
+- Uses `tj-actions/branch-names@v8` to derive the head branch name for the preview
+  branch label.
+
+### Required GitHub repository settings (NOT in source code)
+
+| Setting | Type | Where to set | What to put |
+| --- | --- | --- | --- |
+| `NEON_API_KEY` | Secret | Settings → Secrets and variables → Actions → Secrets → New repository secret | A Neon API key with permission to create/delete branches in the target project. Generate in Neon → Project settings → API keys. |
+| `NEON_PROJECT_ID` | Variable | Settings → Secrets and variables → Actions → Variables → New repository variable | The Neon project ID (e.g. `aged-wildflower-123456`). Found on the Neon project Settings page. |
+
+Both are referenced as `${{ secrets.NEON_API_KEY }}` and `${{ vars.NEON_PROJECT_ID }}` in the workflow. The workflow now fails fast with a clear message if either is missing, instead of surfacing a cryptic Axios 404.
+
+### Why the previous workflow 404'd
+
+The Axios 404 `Failed to create branch. AxiosError: Request failed with status code 404` most commonly means the Neon API received a request to `POST /projects/{project_id}/branches` where `{project_id}` was empty or did not match an existing project. The prior workflow passed `${{ vars.NEON_PROJECT_ID }}` directly; if that repository variable was unset, empty, or pointed at a project the API key could not see, the API returned 404. The new workflow adds an explicit validation step that checks both settings before calling the action and prints a clear error.
+
+### Other possible 404 causes (check if the settings above are correct)
+
+- The API key is valid but belongs to a different Neon account/organization than the project.
+- The project ID is correct but the project has no `main` branch (the action now specifies `parent_branch: main`; if your project's default branch is named differently, change `parent_branch` in the workflow).
+- The branch name `preview/pr-<N>-<branch>` already exists and the action is reusing it — this returns 200, not 404, so it is not the cause of the reported failure.
+
+### Verification without exposing the API key
+
+The workflow cannot be fully verified without a valid Neon project and API key. To test that the settings are present and the YAML is well-formed:
+
+1. Open the workflow file in the repo on GitHub → Actions → select the workflow → "Run workflow" is not available for `pull_request` triggers, but you can inspect the file for syntax errors (GitHub highlights YAML errors in the editor).
+2. Confirm the two settings exist at Settings → Secrets and variables → Actions (the secret's value is never shown; only its name and last-used time are visible).
+3. After a PR is opened, the Actions tab will show the `Create Neon Branch` job; if it fails, the logs will show the validation step's message or the action's error — without exposing the API key (GitHub redacts secret values in logs).
+
+### Conflicts with Render recommendation
+
+The Neon branch workflow is tied to Neon, which is the database vendor for the Vercel fallback path. If the team stays with Render Postgres (recommended), this workflow is not needed and can be removed or repurposed. It does not conflict with Render itself, only with the choice of database vendor.

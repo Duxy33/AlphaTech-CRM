@@ -344,3 +344,16 @@ manager or an ephemeral environment file and clear it afterwards.
 3. Retention: 30 daily + 12 monthly archives (recommended) or shorter.
 4. Whether AI is enabled for the pilot (requires a funded provider key).
 5. Who owns on-call and the 24-hour release watch.
+
+### Neon GitHub Actions workflow — required settings (Vercel + Neon path only)
+
+If using the Vercel + Neon fallback, the `.github/workflows/neon_workflow.yml`
+workflow needs two repository settings that are **never** stored in source code:
+
+| Setting | Type | Where | Notes |
+| --- | --- | --- | --- |
+| `NEON_API_KEY` | Secret | Settings → Secrets and variables → Actions → Secrets | Neon API key with branch create/delete permission for the target project. |
+| `NEON_PROJECT_ID` | Variable | Settings → Secrets and variables → Actions → Variables | Neon project ID (e.g. `aged-wildflower-123456`). |
+
+The workflow fails fast with a clear message if either is missing. If the team
+stays with Render Postgres, this workflow is not needed.
