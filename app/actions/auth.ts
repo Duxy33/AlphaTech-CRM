@@ -33,16 +33,69 @@ import { sendWelcomeEmail, isEmailConfigured } from "@/lib/email";
 const INDUSTRY_SLUGS = INDUSTRIES.map((i) => i.slug);
 const CURRENCY_CODES = CURRENCIES.map((c) => c.code);
 
-/** Allocates a unique workspace slug, retrying with a numeric suffix. */
-async function allocateSlug(businessName: string) {
+/**
+ * Generates slug candidates for a business name: the base slug first, then
+ * base-1, base-2, ... up to a bounded number of attempts.
+ */
+function slugCandidates(businessName: string) {
   const base = slugify(businessName);
-  let slug = base;
-  let suffix = 0;
-  while (await prisma.business.findUnique({ where: { slug }, select: { id: true } })) {
-    suffix += 1;
-    slug = `${base}-${suffix}`;
+  const candidates: string[] = [base];
+  for (let i = 1; i <= 20; i += 1) {
+    candidates.push(`${base}-${i}`);
   }
-  return slug;
+  return candidates;
+}
+
+/**
+ * Tries to create a Business with a unique slug inside a transaction.
+ * If the unique constraint on Business.slug is violated (P2002), the
+ * transaction is rolled back and the next slug candidate is tried.
+ * Returns the created business once a candidate succeeds.
+ *
+ * The unique constraint is the only gate that guarantees slug uniqueness
+ * under concurrency — a read-then-write inside a transaction can still
+ * race with another transaction that has not yet committed.
+ */
+async function createBusinessWithUniqueSlug(
+  tx: Parameters<Parameters<typeof prisma["$transaction"]>[0]>[0],
+  input: {
+    businessName: string;
+    industry: (typeof INDUSTRY_SLUGS)[number];
+    country: string;
+    baseCurrency: string;
+    email: string;
+    taxRate: number;
+  },
+): Promise<{ slug: string; business: { id: string; slug: string; name: string } }> {
+  const candidates = slugCandidates(input.businessName);
+  let lastError: unknown | null = null;
+
+  for (const slug of candidates) {
+    try {
+      const created = await tx.business.create({
+        data: {
+          name: input.businessName,
+          slug,
+          industry: input.industry,
+          country: input.country,
+          baseCurrency: input.baseCurrency,
+          email: input.email,
+          taxRate: input.taxRate,
+        },
+        select: { id: true, slug: true, name: true },
+      });
+      return { slug, business: created };
+    } catch (error) {
+      lastError = error;
+      // Prisma error code P2002 = unique constraint violation.
+      // Only retry on slug collisions; any other error bubbles up.
+      const code = (error as { code?: string } | null)?.code;
+      if (code !== "P2002") throw error;
+      // Continue to the next candidate.
+    }
+  }
+
+  throw lastError;
 }
 
 export async function registerAction(formData: FormData) {
@@ -93,28 +146,28 @@ export async function registerAction(formData: FormData) {
 
   const passwordHash = await hashPassword(input.password);
   const preset = industryPreset(input.industry);
-  const slug = await allocateSlug(input.businessName);
   const trialEnds = new Date(Date.now() + 14 * 86_400_000);
 
   const result = await prisma.$transaction(async (tx) => {
+    // Allocate a unique slug by attempting to create the Business with each
+    // candidate until the unique constraint accepts one. Concurrent submissions
+    // for the same name race to the same base slug; the loser gets P2002 and
+    // retries with base-1, base-2, etc. — each attempt is atomic.
+    const { slug, business } = await createBusinessWithUniqueSlug(tx, {
+      businessName: input.businessName,
+      industry: input.industry,
+      country: input.country,
+      baseCurrency: input.currency,
+      email: input.email,
+      taxRate: 15,
+    });
+
     const user = await tx.user.create({
       data: {
         name: input.name,
         email: input.email,
         passwordHash,
         phone: input.phone,
-      },
-    });
-
-    const business = await tx.business.create({
-      data: {
-        name: input.businessName,
-        slug,
-        industry: input.industry,
-        country: input.country,
-        baseCurrency: input.currency,
-        email: input.email,
-        taxRate: 15,
       },
     });
 
@@ -346,12 +399,18 @@ export async function createBusinessAction(formData: FormData) {
     redirect(`/onboarding?error=${errorCode(error, "missing")}`);
   }
 
-  const slug = await allocateSlug(businessName);
   const trialEnds = new Date(Date.now() + 14 * 86_400_000);
 
   const business = await prisma.$transaction(async (tx) => {
-    const created = await tx.business.create({
-      data: { name: businessName, slug, industry, baseCurrency: currency },
+    // Allocate a unique slug by attempting to create the Business with each
+    // candidate until the unique constraint accepts one.
+    const { slug: _slug, business: created } = await createBusinessWithUniqueSlug(tx, {
+      businessName,
+      industry,
+      country: "ZW",
+      baseCurrency: currency,
+      email: user.email,
+      taxRate: 15,
     });
     await tx.membership.create({
       data: { userId: user.id, businessId: created.id, role: "OWNER" },
@@ -378,6 +437,7 @@ export async function createBusinessAction(formData: FormData) {
     action: "business.created",
     entityType: "business",
     entityId: business.id,
+    metadata: { businessName: business.name },
   });
   redirect("/app/dashboard");
 }
