@@ -3,6 +3,7 @@
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
+import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import {
   createSession,
@@ -26,7 +27,6 @@ import {
   requiredText,
   safeRedirectPath,
   slugify,
-  ValidationError,
 } from "@/lib/validation";
 import { sendWelcomeEmail, isEmailConfigured } from "@/lib/email";
 
@@ -47,55 +47,170 @@ function slugCandidates(businessName: string) {
 }
 
 /**
- * Tries to create a Business with a unique slug inside a transaction.
- * If the unique constraint on Business.slug is violated (P2002), the
- * transaction is rolled back and the next slug candidate is tried.
- * Returns the created business once a candidate succeeds.
+ * Returns true when a Prisma P2002 error is specifically for the unique
+ * constraint on Business.slug.
  *
- * The unique constraint is the only gate that guarantees slug uniqueness
- * under concurrency — a read-then-write inside a transaction can still
- * race with another transaction that has not yet committed.
+ * Prisma surfaces the violated constraint's columns in error.meta.target
+ * (e.g. ["slug"] for Business.slug, ["email"] for User.email). We only retry
+ * slug collisions; any other unique violation (including a duplicate email
+ * that slips past the earlier check under race conditions) is thrown and
+ * surfaces through the error boundary.
  */
-async function createBusinessWithUniqueSlug(
-  tx: Parameters<Parameters<typeof prisma["$transaction"]>[0]>[0],
+function isSlugConstraintViolation(error: unknown): boolean {
+  if (!(error instanceof Prisma.PrismaClientKnownRequestError)) return false;
+  if (error.code !== "P2002") return false;
+  const target = (error.meta as { target?: string[] } | null)?.target;
+  return Array.isArray(target) && target.length === 1 && target[0] === "slug";
+}
+
+/**
+ * Attempts to create a Business with a specific slug. Called inside a
+ * prisma.$transaction callback; the create is part of that transaction (Prisma
+ * uses AsyncLocalStorage for interactive transactions). On a slug
+ * unique-constraint violation the caller's transaction rejects and rolls back
+ * fully — the caller is responsible for retrying a different candidate in a
+ * new transaction.
+ */
+async function createBusinessWithSlug(
+  businessName: string,
+  slug: string,
+  industry: (typeof INDUSTRY_SLUGS)[number],
+  country: string,
+  baseCurrency: string,
+  email: string,
+  taxRate: number,
+): Promise<{ slug: string; business: { id: string; slug: string; name: string } }> {
+  const created = await prisma.business.create({
+    data: {
+      name: businessName,
+      slug,
+      industry,
+      country,
+      baseCurrency,
+      email,
+      taxRate,
+    },
+    select: { id: true, slug: true, name: true },
+  });
+  return { slug, business: created };
+}
+
+/**
+ * Full registration attempt for one slug candidate. All user/workspace records
+ * are created inside a single transaction so a successful registration is
+ * atomic: user, business, membership, subscription, automations, notification
+ * and audit log either all land or none do. Called once per candidate inside
+ * the bounded retry loop; on a slug P2002 the transaction rolls back and the
+ * next candidate is tried in a fresh transaction.
+ */
+async function registerOneCandidate(
   input: {
+    name: string;
+    email: string;
+    passwordHash: string;
+    phone: string | null;
     businessName: string;
     industry: (typeof INDUSTRY_SLUGS)[number];
+    currency: string;
     country: string;
-    baseCurrency: string;
-    email: string;
-    taxRate: number;
+    presetName: string;
+    trialEnds: Date;
+    slug: string;
   },
-): Promise<{ slug: string; business: { id: string; slug: string; name: string } }> {
-  const candidates = slugCandidates(input.businessName);
-  let lastError: unknown | null = null;
+): Promise<{ user: { id: string; email: string; name: string; welcomeEmailSentAt: Date | null }; business: { id: string; slug: string; name: string } }> {
+  return await prisma.$transaction(async () => {
+    const { business } = await createBusinessWithSlug(
+      input.businessName,
+      input.slug,
+      input.industry,
+      input.country,
+      input.currency,
+      input.email,
+      15,
+    );
 
-  for (const slug of candidates) {
-    try {
-      const created = await tx.business.create({
-        data: {
-          name: input.businessName,
-          slug,
-          industry: input.industry,
-          country: input.country,
-          baseCurrency: input.baseCurrency,
-          email: input.email,
-          taxRate: input.taxRate,
+    const user = await prisma.user.create({
+      data: {
+        name: input.name,
+        email: input.email,
+        passwordHash: input.passwordHash,
+        phone: input.phone,
+      },
+    });
+
+    await prisma.membership.create({
+      data: { userId: user.id, businessId: business.id, role: "OWNER" },
+    });
+
+    await prisma.subscription.create({
+      data: {
+        businessId: business.id,
+        plan: "GROWTH",
+        status: "TRIAL",
+        seats: PLAN.GROWTH.seats,
+        priceCents: PLAN.GROWTH.priceCents,
+        currency: "USD",
+        trialEndsAt: input.trialEnds,
+        currentPeriodEnd: input.trialEnds,
+      },
+    });
+
+    await prisma.automation.createMany({
+      data: [
+        {
+          businessId: business.id,
+          name: "Welcome every new enquiry",
+          description: "Creates a follow-up task when a lead is captured.",
+          trigger: "LEAD_CREATED",
+          action: "CREATE_TASK",
+          actionConfig: JSON.stringify({
+            title: "Call the new enquiry within 2 hours",
+            dueInDays: 1,
+            priority: "HIGH",
+          }),
         },
-        select: { id: true, slug: true, name: true },
-      });
-      return { slug, business: created };
-    } catch (error) {
-      lastError = error;
-      // Prisma error code P2002 = unique constraint violation.
-      // Only retry on slug collisions; any other error bubbles up.
-      const code = (error as { code?: string } | null)?.code;
-      if (code !== "P2002") throw error;
-      // Continue to the next candidate.
-    }
-  }
+        {
+          businessId: business.id,
+          name: "Chase accepted quotations",
+          description: "Flags accepted quotes so a job is scheduled promptly.",
+          trigger: "QUOTE_ACCEPTED",
+          action: "NOTIFY",
+          actionConfig: JSON.stringify({
+            title: "Quotation accepted — schedule the job",
+            href: "/app/jobs",
+          }),
+        },
+      ],
+    });
 
-  throw lastError;
+    await prisma.notification.create({
+      data: {
+        businessId: business.id,
+        title: `Welcome to AlphaTech, ${input.name.split(" ")[0]}`,
+        body: `Your ${input.presetName.toLowerCase()} workspace is ready. Start by adding a customer or capturing a lead.`,
+        type: "SUCCESS",
+        href: "/app/customers",
+      },
+    });
+
+    await prisma.auditLog.create({
+      data: {
+        businessId: business.id,
+        userId: user.id,
+        actorName: user.name,
+        action: "business.created",
+        entityType: "business",
+        entityId: business.id,
+        metadata: JSON.stringify({
+          industry: input.industry,
+          currency: input.currency,
+          trialEnds: input.trialEnds,
+        }),
+      },
+    });
+
+    return { user, business };
+  });
 }
 
 export async function registerAction(formData: FormData) {
@@ -148,138 +263,73 @@ export async function registerAction(formData: FormData) {
   const preset = industryPreset(input.industry);
   const trialEnds = new Date(Date.now() + 14 * 86_400_000);
 
-  const result = await prisma.$transaction(async (tx) => {
-    // Allocate a unique slug by attempting to create the Business with each
-    // candidate until the unique constraint accepts one. Concurrent submissions
-    // for the same name race to the same base slug; the loser gets P2002 and
-    // retries with base-1, base-2, etc. — each attempt is atomic.
-    const { slug, business } = await createBusinessWithUniqueSlug(tx, {
-      businessName: input.businessName,
-      industry: input.industry,
-      country: input.country,
-      baseCurrency: input.currency,
-      email: input.email,
-      taxRate: 15,
-    });
+  // Each candidate is tried in its own transaction. On a slug
+  // unique-constraint violation the transaction rolls back fully and the next
+  // candidate is tried in a fresh transaction. Any other error (including a
+  // duplicate email under race conditions) is thrown and surfaces through the
+  // error boundary.
+  const candidates = slugCandidates(input.businessName);
+  let lastError: unknown | null = null;
 
-    const user = await tx.user.create({
-      data: {
+  for (const slug of candidates) {
+    try {
+      const result = await registerOneCandidate({
         name: input.name,
         email: input.email,
         passwordHash,
         phone: input.phone,
-      },
-    });
-
-    await tx.membership.create({
-      data: { userId: user.id, businessId: business.id, role: "OWNER" },
-    });
-
-    await tx.subscription.create({
-      data: {
-        businessId: business.id,
-        plan: "GROWTH",
-        status: "TRIAL",
-        seats: PLAN.GROWTH.seats,
-        priceCents: PLAN.GROWTH.priceCents,
-        currency: "USD",
-        trialEndsAt: trialEnds,
-        currentPeriodEnd: trialEnds,
-      },
-    });
-
-    await tx.automation.createMany({
-      data: [
-        {
-          businessId: business.id,
-          name: "Welcome every new enquiry",
-          description: "Creates a follow-up task when a lead is captured.",
-          trigger: "LEAD_CREATED",
-          action: "CREATE_TASK",
-          actionConfig: JSON.stringify({
-            title: "Call the new enquiry within 2 hours",
-            dueInDays: 1,
-            priority: "HIGH",
-          }),
-        },
-        {
-          businessId: business.id,
-          name: "Chase accepted quotations",
-          description: "Flags accepted quotes so a job is scheduled promptly.",
-          trigger: "QUOTE_ACCEPTED",
-          action: "NOTIFY",
-          actionConfig: JSON.stringify({
-            title: "Quotation accepted — schedule the job",
-            href: "/app/jobs",
-          }),
-        },
-      ],
-    });
-
-    await tx.notification.create({
-      data: {
-        businessId: business.id,
-        title: `Welcome to AlphaTech, ${input.name.split(" ")[0]}`,
-        body: `Your ${preset.name.toLowerCase()} workspace is ready. Start by adding a customer or capturing a lead.`,
-        type: "SUCCESS",
-        href: "/app/customers",
-      },
-    });
-
-    await tx.auditLog.create({
-      data: {
-        businessId: business.id,
-        userId: user.id,
-        actorName: user.name,
-        action: "business.created",
-        entityType: "business",
-        entityId: business.id,
-        metadata: JSON.stringify({
-          industry: input.industry,
-          currency: input.currency,
-          trialEnds,
-        }),
-      },
-    });
-
-    return { user, business };
-  });
-
-  // Send a welcome email after the registration transaction has committed.
-  // Delivery failures are logged but never roll back the account/workspace,
-  // and an already-sent welcome is skipped so a retried registration stays
-  // single-welcome. The email is sent from the connected Gmail account
-  // (createwithalphatech@gmail.com) and is never spoofed.
-  if (isEmailConfigured() && !result.user.welcomeEmailSentAt) {
-    try {
-      await sendWelcomeEmail({
-        to: result.user.email,
-        businessName: result.business.name,
-        userName: result.user.name,
-        appUrl: process.env.APP_URL || "https://127.0.0.1:3443",
+        businessName: input.businessName,
+        industry: input.industry,
+        currency: input.currency,
+        country: input.country,
+        presetName: preset.name,
+        trialEnds,
+        slug,
       });
-    } catch (emailError) {
-      await logAudit({
-        businessId: result.business.id,
-        userId: result.user.id,
-        actorName: result.user.name,
-        action: "welcome_email_failed",
-        entityType: "user",
-        entityId: result.user.id,
-        metadata: { reason: emailError instanceof Error ? emailError.message : String(emailError) },
-        ip: null,
-      }).catch(() => {});
-    } finally {
-      await prisma.user.update({
-        where: { id: result.user.id },
-        data: { welcomeEmailSentAt: new Date() },
-      });
+
+      // Send a welcome email after the registration transaction has committed.
+      // Delivery failures are logged but never roll back the account/workspace,
+      // and an already-sent welcome is skipped so a retried registration stays
+      // single-welcome. The email is sent from the connected Gmail account
+      // (createwithalphatech@gmail.com) and is never spoofed.
+      if (isEmailConfigured() && !result.user.welcomeEmailSentAt) {
+        try {
+          await sendWelcomeEmail({
+            to: result.user.email,
+            businessName: result.business.name,
+            userName: result.user.name,
+            appUrl: process.env.APP_URL || "https://127.0.0.1:3443",
+          });
+        } catch (emailError) {
+          await logAudit({
+            businessId: result.business.id,
+            userId: result.user.id,
+            actorName: result.user.name,
+            action: "welcome_email_failed",
+            entityType: "user",
+            entityId: result.user.id,
+            metadata: { reason: emailError instanceof Error ? emailError.message : String(emailError) },
+            ip: null,
+          }).catch(() => {});
+        } finally {
+          await prisma.user.update({
+            where: { id: result.user.id },
+            data: { welcomeEmailSentAt: new Date() },
+          });
+        }
+      }
+
+      await createSession(result.user.id);
+      await setActiveBusiness(result.business.id);
+      redirect("/app/dashboard");
+    } catch (error) {
+      lastError = error;
+      if (isSlugConstraintViolation(error)) continue;
+      throw error;
     }
   }
 
-  await createSession(result.user.id);
-  await setActiveBusiness(result.business.id);
-  redirect("/app/dashboard");
+  throw lastError;
 }
 
 /**
@@ -401,43 +451,59 @@ export async function createBusinessAction(formData: FormData) {
 
   const trialEnds = new Date(Date.now() + 14 * 86_400_000);
 
-  const business = await prisma.$transaction(async (tx) => {
-    // Allocate a unique slug by attempting to create the Business with each
-    // candidate until the unique constraint accepts one.
-    const { slug: _slug, business: created } = await createBusinessWithUniqueSlug(tx, {
-      businessName,
-      industry,
-      country: "ZW",
-      baseCurrency: currency,
-      email: user.email,
-      taxRate: 15,
-    });
-    await tx.membership.create({
-      data: { userId: user.id, businessId: created.id, role: "OWNER" },
-    });
-    await tx.subscription.create({
-      data: {
-        businessId: created.id,
-        plan: "GROWTH",
-        status: "TRIAL",
-        seats: PLAN.GROWTH.seats,
-        priceCents: PLAN.GROWTH.priceCents,
-        trialEndsAt: trialEnds,
-        currentPeriodEnd: trialEnds,
-      },
-    });
-    return created;
-  });
+  // Each candidate is tried in its own transaction. On a slug
+  // unique-constraint violation the transaction rolls back fully and the next
+  // candidate is tried in a fresh transaction.
+  const candidates = slugCandidates(businessName);
+  let lastError: unknown | null = null;
 
-  await setActiveBusiness(business.id);
-  await logAudit({
-    businessId: business.id,
-    userId: user.id,
-    actorName: user.name,
-    action: "business.created",
-    entityType: "business",
-    entityId: business.id,
-    metadata: { businessName: business.name },
-  });
-  redirect("/app/dashboard");
+  for (const slug of candidates) {
+    try {
+      const { business } = await prisma.$transaction(async () => {
+        const created = await createBusinessWithSlug(
+          businessName,
+          slug,
+          industry,
+          "ZW",
+          currency,
+          user.email,
+          15,
+        );
+
+        await prisma.membership.create({
+          data: { userId: user.id, businessId: created.business.id, role: "OWNER" },
+        });
+        await prisma.subscription.create({
+          data: {
+            businessId: created.business.id,
+            plan: "GROWTH",
+            status: "TRIAL",
+            seats: PLAN.GROWTH.seats,
+            priceCents: PLAN.GROWTH.priceCents,
+            trialEndsAt: trialEnds,
+            currentPeriodEnd: trialEnds,
+          },
+        });
+        return created;
+      });
+
+      await setActiveBusiness(business.id);
+      await logAudit({
+        businessId: business.id,
+        userId: user.id,
+        actorName: user.name,
+        action: "business.created",
+        entityType: "business",
+        entityId: business.id,
+        metadata: { businessName: business.name },
+      });
+      redirect("/app/dashboard");
+    } catch (error) {
+      lastError = error;
+      if (isSlugConstraintViolation(error)) continue;
+      throw error;
+    }
+  }
+
+  throw lastError;
 }
