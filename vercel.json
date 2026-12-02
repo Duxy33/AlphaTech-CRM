@@ -1,0 +1,10 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": "nextjs",
+  "buildCommand": "npm run build:postgres",
+  "installCommand": "npm ci",
+  "regions": ["fra1"],
+  "functions": {
+    "app/api/**/*.ts": { "maxDuration": 30 }
+  }
+}
