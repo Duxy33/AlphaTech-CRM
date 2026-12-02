@@ -1,0 +1,16 @@
+node_modules/
+.next/
+.next_bak/
+.env
+.env.*
+!.env.example
+prisma/dev.db
+prisma/dev.db-journal
+*.log
+*.tsbuildinfo
+backups/
+diff.err
+.freebuff/
+.vercel/
+coverage/
+.DS_Store

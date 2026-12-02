@@ -1,0 +1,693 @@
+{
+  "base": "http://127.0.0.1:3000",
+  "executedAt": "2026-12-02T09:34:04.573Z",
+  "passed": 73,
+  "failed": 0,
+  "blocked": 3,
+  "results": [
+    {
+      "id": "1.1",
+      "name": "Owner creates quotation",
+      "expected": "redirect to quotation detail",
+      "actual": "303 /app/quotations/cmx5xiaik0001cyl0pt7us68j",
+      "pass": true,
+      "evidence": "/app/quotations/cmx5xiaik0001cyl0pt7us68j",
+      "status": "PASS"
+    },
+    {
+      "id": "1.2",
+      "name": "Quotation accepts and totals compute server-side",
+      "expected": "status ACCEPTED, total 11500 (100 + 15%)",
+      "actual": "status ACCEPTED, total 11500, items 1",
+      "pass": true,
+      "evidence": "",
+      "status": "PASS"
+    },
+    {
+      "id": "1.3",
+      "name": "Invoice-first: invoice created from accepted quote",
+      "expected": "invoice exists with jobId null",
+      "actual": "invoice INV-2026-0001, jobId null",
+      "pass": true,
+      "evidence": "",
+      "status": "PASS"
+    },
+    {
+      "id": "1.4",
+      "name": "Invoice-first: creating the job attaches the existing invoice",
+      "expected": "invoice.jobId = cmx5xiar3000fcyl0o8nnr553",
+      "actual": "jobId cmx5xiar3000fcyl0o8nnr553",
+      "pass": true,
+      "evidence": "",
+      "status": "PASS"
+    },
+    {
+      "id": "1.5",
+      "name": "Job-first: invoice inherits the quotation's job",
+      "expected": "invoice.jobId = cmx5xiazx000scyl0go20tc54",
+      "actual": "jobId cmx5xiazx000scyl0go20tc54",
+      "pass": true,
+      "evidence": "",
+      "status": "PASS"
+    },
+    {
+      "id": "1.6",
+      "name": "Repeat invoice generation for one quotation is idempotent",
+      "expected": "1 invoice for the quotation",
+      "actual": "1 invoices (POSTs 303/303)",
+      "pass": true,
+      "evidence": "",
+      "status": "PASS"
+    },
+    {
+      "id": "1.7",
+      "name": "Job profitability counts the invoice once",
+      "expected": "1 invoice, invoiced 11500, paid 0, expenses 0",
+      "actual": "1 invoices, invoiced 11500, paid 0, expenses 0",
+      "pass": true,
+      "evidence": "",
+      "status": "PASS"
+    },
+    {
+      "id": "1.8",
+      "name": "Reports show the job revenue consistently",
+      "expected": "job row present with $115.00",
+      "actual": "status 200, job true, 115 true",
+      "pass": true,
+      "evidence": "",
+      "status": "PASS"
+    },
+    {
+      "id": "1.9",
+      "name": "Dashboard does not count an unpaid SENT invoice as collected",
+      "expected": "dashboard renders and reports no overdue invoices",
+      "actual": "status 200, no-overdue=true",
+      "pass": true,
+      "evidence": "",
+      "status": "PASS"
+    },
+    {
+      "id": "1.10",
+      "name": "Tenant boundary on job/invoice detail pages",
+      "expected": "boss B receives 404 for both",
+      "actual": "404/404",
+      "pass": true,
+      "evidence": "",
+      "status": "PASS"
+    },
+    {
+      "id": "1.11",
+      "name": "Foreign job id cannot be mutated by a direct action request",
+      "expected": "redirect away and tenant B job unchanged",
+      "actual": "303 /app/jobs, status SCHEDULED",
+      "pass": true,
+      "evidence": "",
+      "status": "PASS"
+    },
+    {
+      "id": "2.1",
+      "name": "Salesperson creates a quotation",
+      "expected": "quotation created with createdById = salesperson",
+      "actual": "303 /app/quotations/cmx5xibib001fcyl0lhal3li7, createdById cmx5xia230009cyhce5jld4cx",
+      "pass": true,
+      "evidence": "",
+      "status": "PASS"
+    },
+    {
+      "id": "2.2",
+      "name": "Salesperson advances quotation status (edit where permitted)",
+      "expected": "status SENT",
+      "actual": "status SENT",
+      "pass": true,
+      "evidence": "",
+      "status": "PASS"
+    },
+    {
+      "id": "2.3",
+      "name": "Salesperson may read payments (finance.view is granted)",
+      "expected": "200",
+      "actual": "200 ",
+      "pass": true,
+      "evidence": "",
+      "status": "PASS"
+    },
+    {
+      "id": "2.4",
+      "name": "Salesperson cannot record a payment",
+      "expected": "redirect denied=finance.manage and no payment written",
+      "actual": "303 /app/dashboard?denied=finance.manage, payments 0→0",
+      "pass": true,
+      "evidence": "",
+      "status": "PASS"
+    },
+    {
+      "id": "2.5",
+      "name": "Salesperson cannot record an expense",
+      "expected": "denied=finance.manage and no expense written",
+      "actual": "303 /app/dashboard?denied=finance.manage, expenses 0",
+      "pass": true,
+      "evidence": "",
+      "status": "PASS"
+    },
+    {
+      "id": "2.6",
+      "name": "Salesperson cannot create a job",
+      "expected": "denied=ops.manage",
+      "actual": "303 /app/dashboard?denied=ops.manage",
+      "pass": true,
+      "evidence": "",
+      "status": "PASS"
+    },
+    {
+      "id": "2.7",
+      "name": "Project manager still denied finance pages",
+      "expected": "307 denied=finance.view",
+      "actual": "307 /app/dashboard?denied=finance.view",
+      "pass": true,
+      "evidence": "",
+      "status": "PASS"
+    },
+    {
+      "id": "2.8",
+      "name": "Project manager can still read jobs",
+      "expected": "200",
+      "actual": "200",
+      "pass": true,
+      "evidence": "",
+      "status": "PASS"
+    },
+    {
+      "id": "2.9",
+      "name": "Accountant can record a payment",
+      "expected": "payment created",
+      "actual": "200 , payment 1000",
+      "pass": true,
+      "evidence": "",
+      "status": "PASS"
+    },
+    {
+      "id": "2.10",
+      "name": "Accountant cannot create a job",
+      "expected": "denied at the view or manage permission",
+      "actual": "307 /app/dashboard?denied=ops.view",
+      "pass": true,
+      "evidence": "",
+      "status": "PASS"
+    },
+    {
+      "id": "3.1",
+      "name": "ACTIVE subscription allows writes",
+      "expected": "customer created",
+      "actual": "303 /app/customers/cmx5xibxe001scyl0jcwb0x0d, created 1",
+      "pass": true,
+      "evidence": "",
+      "status": "PASS"
+    },
+    {
+      "id": "3.2",
+      "name": "Active trial allows writes",
+      "expected": "customer created",
+      "actual": "303 /app/customers/cmx5xic08001wcyl051k1velp, created 1",
+      "pass": true,
+      "evidence": "",
+      "status": "PASS"
+    },
+    {
+      "id": "3.3",
+      "name": "Expired trial blocks writes in the backend",
+      "expected": "redirect billing=blocked and no customer",
+      "actual": "303 /app/dashboard?billing=blocked, created 0",
+      "pass": true,
+      "evidence": "",
+      "status": "PASS"
+    },
+    {
+      "id": "3.4",
+      "name": "Read-only mode still allows permitted reads",
+      "expected": "customers, reports, invoice, quotation all 200",
+      "actual": "200,200,200,200",
+      "pass": true,
+      "evidence": "",
+      "status": "PASS"
+    },
+    {
+      "id": "3.5",
+      "name": "Data export remains available in read-only mode",
+      "expected": "a CSV/export endpoint exists and responds",
+      "actual": "404 (no export endpoint in the app)",
+      "pass": false,
+      "evidence": "",
+      "status": "BLOCKED"
+    },
+    {
+      "id": "3.6",
+      "name": "Cancelled subscription blocks writes",
+      "expected": "billing=blocked and no customer",
+      "actual": "303 /app/dashboard?billing=blocked, created 0",
+      "pass": true,
+      "evidence": "",
+      "status": "PASS"
+    },
+    {
+      "id": "3.7",
+      "name": "PAST_DUE inside 7-day grace allows writes",
+      "expected": "customer created",
+      "actual": "303 /app/customers/cmx5xic9s0020cyl0pbuu1eub, created 1",
+      "pass": true,
+      "evidence": "",
+      "status": "PASS"
+    },
+    {
+      "id": "3.8",
+      "name": "PAST_DUE beyond grace blocks writes",
+      "expected": "billing=blocked and no customer",
+      "actual": "303 /app/dashboard?billing=blocked, created 0",
+      "pass": true,
+      "evidence": "",
+      "status": "PASS"
+    },
+    {
+      "id": "3.9",
+      "name": "Invitation at the seat limit is refused",
+      "expected": "error=seats and no invitation",
+      "actual": "303 /app/settings?error=seats, invitations 0",
+      "pass": true,
+      "evidence": "",
+      "status": "PASS"
+    },
+    {
+      "id": "3.10",
+      "name": "Seat limit counts pending invitations",
+      "expected": "first invite created, second refused",
+      "actual": "first 303 /app/settings?invite=6cb64a1db3f1d0e8db2fe2b7d4b2299198727ed5362f9fb1 (1), second /app/settings?error=seats (1)",
+      "pass": true,
+      "evidence": "",
+      "status": "PASS"
+    },
+    {
+      "id": "4.1",
+      "name": "First receipt increases stock once",
+      "expected": "+5 from 10 to 15",
+      "actual": "10 → 15",
+      "pass": true,
+      "evidence": "",
+      "status": "PASS"
+    },
+    {
+      "id": "4.2",
+      "name": "Repeated receipt does not double-count",
+      "expected": "stays 15",
+      "actual": "15",
+      "pass": true,
+      "evidence": "",
+      "status": "PASS"
+    },
+    {
+      "id": "4.3",
+      "name": "Partial receipt records only the received quantity",
+      "expected": "stock +2 (the app has no partial-receipt field or model)",
+      "actual": "stock 15 → 19 (full PO quantity applied)",
+      "pass": false,
+      "evidence": "",
+      "status": "BLOCKED"
+    },
+    {
+      "id": "4.4",
+      "name": "Invalid receipt quantity is rejected",
+      "expected": "negative/zero/over-receipt rejected with an error",
+      "actual": "no receipt-quantity input exists to validate",
+      "pass": false,
+      "evidence": "partial receipts are not implemented",
+      "status": "BLOCKED"
+    },
+    {
+      "id": "4.5",
+      "name": "Unsupported PO status is ignored",
+      "expected": "status remains ORDERED",
+      "actual": "status ORDERED",
+      "pass": true,
+      "evidence": "",
+      "status": "PASS"
+    },
+    {
+      "id": "4.6",
+      "name": "Concurrent receipt requests do not double-count",
+      "expected": "stock +7",
+      "actual": "+7 (responses 200/200)",
+      "pass": true,
+      "evidence": "",
+      "status": "PASS"
+    },
+    {
+      "id": "5.1",
+      "name": "Invalid job status/priority/currency are rejected by the backend",
+      "expected": "status SCHEDULED, priority NORMAL, currency USD",
+      "actual": "SCHEDULED/NORMAL/USD",
+      "pass": true,
+      "evidence": "",
+      "status": "PASS"
+    },
+    {
+      "id": "5.2",
+      "name": "Invalid project status falls back safely",
+      "expected": "status PLANNING",
+      "actual": "status PLANNING",
+      "pass": true,
+      "evidence": "",
+      "status": "PASS"
+    },
+    {
+      "id": "5.3",
+      "name": "Invalid employee status is ignored",
+      "expected": "status ACTIVE",
+      "actual": "status ACTIVE",
+      "pass": true,
+      "evidence": "",
+      "status": "PASS"
+    },
+    {
+      "id": "5.4",
+      "name": "Invalid expense category/method/currency fall back to allowed values",
+      "expected": "MATERIALS/CASH/USD",
+      "actual": "MATERIALS/CASH/USD",
+      "pass": true,
+      "evidence": "",
+      "status": "PASS"
+    },
+    {
+      "id": "5.5",
+      "name": "Invalid automation trigger/action fall back to allowed values",
+      "expected": "LEAD_CREATED/NOTIFY",
+      "actual": "LEAD_CREATED/NOTIFY",
+      "pass": true,
+      "evidence": "",
+      "status": "PASS"
+    },
+    {
+      "id": "5.6",
+      "name": "Unsupported quotation currency falls back to the workspace base",
+      "expected": "currency USD",
+      "actual": "currency USD",
+      "pass": true,
+      "evidence": "",
+      "status": "PASS"
+    },
+    {
+      "id": "6.1",
+      "name": "Foreign manager id is not attached",
+      "expected": "managerId = owner A",
+      "actual": "managerId cmx5xi9zo0006cyhcojb6p2hy",
+      "pass": true,
+      "evidence": "",
+      "status": "PASS"
+    },
+    {
+      "id": "6.2",
+      "name": "Foreign assignee id is not attached to a task",
+      "expected": "assignedToId = owner A",
+      "actual": "assignedToId cmx5xi9zo0006cyhcojb6p2hy",
+      "pass": true,
+      "evidence": "",
+      "status": "PASS"
+    },
+    {
+      "id": "6.3",
+      "name": "Foreign customer on invoice is rejected",
+      "expected": "error=customer and no invoice",
+      "actual": "/app/invoices?error=customer, invoices 3",
+      "pass": true,
+      "evidence": "",
+      "status": "PASS"
+    },
+    {
+      "id": "6.4",
+      "name": "Foreign lead on quotation is rejected",
+      "expected": "error=lead",
+      "actual": "303 /app/quotations?error=lead",
+      "pass": true,
+      "evidence": "",
+      "status": "PASS"
+    },
+    {
+      "id": "6.5",
+      "name": "Foreign job on expense is rejected",
+      "expected": "error=job",
+      "actual": "303 /app/expenses?error=job",
+      "pass": true,
+      "evidence": "",
+      "status": "PASS"
+    },
+    {
+      "id": "6.6",
+      "name": "Foreign supplier on purchase order is rejected",
+      "expected": "error=supplier",
+      "actual": "303 /app/inventory?error=supplier",
+      "pass": true,
+      "evidence": "",
+      "status": "PASS"
+    },
+    {
+      "id": "6.7",
+      "name": "Foreign customer on review is rejected",
+      "expected": "error=customer",
+      "actual": "303 /app/reviews?error=customer",
+      "pass": true,
+      "evidence": "",
+      "status": "PASS"
+    },
+    {
+      "id": "6.8",
+      "name": "Foreign lead id sent to the AI API does not leak tenant B data",
+      "expected": "no tenant B name or lead name in the response",
+      "actual": "status 200, leaked=false",
+      "pass": true,
+      "evidence": "",
+      "status": "PASS"
+    },
+    {
+      "id": "7.1",
+      "name": "Same-origin API without a session is unauthorised",
+      "expected": "401",
+      "actual": "401",
+      "pass": true,
+      "evidence": "",
+      "status": "PASS"
+    },
+    {
+      "id": "7.2",
+      "name": "Valid same-origin request reaches authentication",
+      "expected": "401 (not 403)",
+      "actual": "401",
+      "pass": true,
+      "evidence": "",
+      "status": "PASS"
+    },
+    {
+      "id": "7.3",
+      "name": "Cross-origin POST is blocked",
+      "expected": "403",
+      "actual": "403",
+      "pass": true,
+      "evidence": "",
+      "status": "PASS"
+    },
+    {
+      "id": "7.4",
+      "name": "Cross-site fetch metadata is blocked",
+      "expected": "403",
+      "actual": "403",
+      "pass": true,
+      "evidence": "",
+      "status": "PASS"
+    },
+    {
+      "id": "7.5",
+      "name": "Same-origin fetch metadata is not blocked",
+      "expected": "307 to dashboard#alerts",
+      "actual": "307 /app/dashboard#alerts",
+      "pass": true,
+      "evidence": "",
+      "status": "PASS"
+    },
+    {
+      "id": "7.6",
+      "name": "Malformed Origin is rejected",
+      "expected": "403",
+      "actual": "403",
+      "pass": true,
+      "evidence": "",
+      "status": "PASS"
+    },
+    {
+      "id": "7.7",
+      "name": "Unknown AI mode does not crash or bypass auth",
+      "expected": "200 with configured=false (no key)",
+      "actual": "200 {\"ok\":false,\"configured\":false,\"reason\":\"No AI provider key is configured on thi",
+      "pass": true,
+      "evidence": "",
+      "status": "PASS"
+    },
+    {
+      "id": "7.8",
+      "name": "Read method on a write-only API is refused",
+      "expected": "405",
+      "actual": "405",
+      "pass": true,
+      "evidence": "",
+      "status": "PASS"
+    },
+    {
+      "id": "8.1",
+      "name": "Registration rejects fewer than 10 characters",
+      "expected": "error=password",
+      "actual": "303 /register?error=password",
+      "pass": true,
+      "evidence": "",
+      "status": "PASS"
+    },
+    {
+      "id": "8.2",
+      "name": "Registration rejects a password without letters",
+      "expected": "error=password",
+      "actual": "/register?error=password",
+      "pass": true,
+      "evidence": "",
+      "status": "PASS"
+    },
+    {
+      "id": "8.3",
+      "name": "Registration rejects a password without numbers",
+      "expected": "error=password",
+      "actual": "/register?error=password",
+      "pass": true,
+      "evidence": "",
+      "status": "PASS"
+    },
+    {
+      "id": "8.4",
+      "name": "Registration accepts 10+ characters with letters and numbers",
+      "expected": "user created and redirected",
+      "actual": "303 /app/dashboard",
+      "pass": true,
+      "evidence": "",
+      "status": "PASS"
+    },
+    {
+      "id": "8.5",
+      "name": "Invitation rejects fewer than 10 characters",
+      "expected": "error=password",
+      "actual": "303 /invite/9ff9635e4c47f252745eee7c?error=password",
+      "pass": true,
+      "evidence": "",
+      "status": "PASS"
+    },
+    {
+      "id": "8.6",
+      "name": "Invitation rejects a password without letters",
+      "expected": "error=password",
+      "actual": "/invite/9ff9635e4c47f252745eee7c?error=password",
+      "pass": true,
+      "evidence": "",
+      "status": "PASS"
+    },
+    {
+      "id": "8.7",
+      "name": "Invitation rejects a password without numbers",
+      "expected": "error=password",
+      "actual": "/invite/9ff9635e4c47f252745eee7c?error=password",
+      "pass": true,
+      "evidence": "",
+      "status": "PASS"
+    },
+    {
+      "id": "8.8",
+      "name": "Invitation accepts the same valid policy",
+      "expected": "user created and redirected",
+      "actual": "303 /app/dashboard",
+      "pass": true,
+      "evidence": "",
+      "status": "PASS"
+    },
+    {
+      "id": "8.9",
+      "name": "Accepted invitation creates the membership",
+      "expected": "membership active in tenant A",
+      "actual": "TECHNICIAN",
+      "pass": true,
+      "evidence": "",
+      "status": "PASS"
+    },
+    {
+      "id": "10.1",
+      "name": "Document numbers are sequential",
+      "expected": "0001..000N with no gaps",
+      "actual": "1,2,3,4,5,6,7,8",
+      "pass": true,
+      "evidence": "",
+      "status": "PASS"
+    },
+    {
+      "id": "10.2",
+      "name": "Document numbers are unique",
+      "expected": "unique count equals row count",
+      "actual": "8/8",
+      "pass": true,
+      "evidence": "",
+      "status": "PASS"
+    },
+    {
+      "id": "10.3",
+      "name": "Quote creation latency is acceptable",
+      "expected": "each create under 2000 ms",
+      "actual": "303:93ms, 303:58ms, 303:55ms total 206ms",
+      "pass": true,
+      "evidence": "",
+      "status": "PASS"
+    },
+    {
+      "id": "10.4",
+      "name": "Concurrent document creation produces no duplicate numbers",
+      "expected": "all numbers unique",
+      "actual": "13 rows, 13 unique, responses 303/303/303/303/303",
+      "pass": true,
+      "evidence": "",
+      "status": "PASS"
+    },
+    {
+      "id": "11.1",
+      "name": "Security headers are present",
+      "expected": "nosniff, DENY, referrer, HSTS, permissions",
+      "actual": "{\"nosniff\":\"nosniff\",\"frame\":\"DENY\",\"referrer\":\"strict-origin-when-cross-origin\",\"hsts\":true,\"permissions\":true}",
+      "pass": true,
+      "evidence": "",
+      "status": "PASS"
+    },
+    {
+      "id": "11.2",
+      "name": "Application still renders with headers enabled",
+      "expected": "200 with AlphaTech content",
+      "actual": "200 true",
+      "pass": true,
+      "evidence": "",
+      "status": "PASS"
+    },
+    {
+      "id": "11.3",
+      "name": "No file-upload control exists to regress",
+      "expected": "no upload inputs (feature is not implemented)",
+      "actual": "none",
+      "pass": true,
+      "evidence": "",
+      "status": "PASS"
+    },
+    {
+      "id": "11.4",
+      "name": "Form parsing ignores unknown fields and still creates the record",
+      "expected": "customer created",
+      "actual": "303 /app/customers/cmx5xiew90053cyl02fntnwls",
+      "pass": true,
+      "evidence": "",
+      "status": "PASS"
+    }
+  ]
+}
