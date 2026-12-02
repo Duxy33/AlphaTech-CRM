@@ -82,10 +82,10 @@ describe("catalog", () => {
 
 describe("password hashing", () => {
   it("round-trips a password", async () => {
-    const stored = await hashPassword("AlphaTech2026!");
+    const stored = await hashPassword("FixturePassword123!");
     assert.match(stored, /^s2\$[0-9a-f]{32}\$[0-9a-f]{128}$/);
-    assert.equal(await verifyPassword("AlphaTech2026!", stored), true);
-    assert.equal(await verifyPassword("AlphaTech2026", stored), false);
+    assert.equal(await verifyPassword("FixturePassword123!", stored), true);
+    assert.equal(await verifyPassword("FixturePassword123", stored), false);
   });
 
   it("salts each hash independently", async () => {

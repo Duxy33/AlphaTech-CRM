@@ -76,7 +76,7 @@ async function main() {
         passwordHash,
         platformRole: "SUPER_ADMIN",
         avatarColor: "#E0B15F",
-        phone: "+263 77 100 0001",
+        phone: "+263 00 000 0000",
       },
     }),
     prisma.user.create({
@@ -85,7 +85,7 @@ async function main() {
         email: "owner@alphatech.co.zw",
         passwordHash,
         avatarColor: "#7FC99A",
-        phone: "+263 77 200 0002",
+        phone: "+263 00 000 0000",
       },
     }),
     prisma.user.create({
@@ -112,8 +112,8 @@ async function main() {
       industry: "construction",
       country: "ZW",
       baseCurrency: "USD",
-      email: "accounts@hillsidebuilders.co.zw",
-      phone: "+263 24 270 1188",
+      email: "accounts@example.com",
+      phone: "+263 00 000 0000",
       address: "14 Josiah Chinamano Ave, Harare",
       taxRate: 15,
       targetCents: 1_200_000,
@@ -152,14 +152,14 @@ async function main() {
   });
 
   const customerSeeds = [
-    { name: "Mavambo Properties", company: "Mavambo Property Holdings", phone: "+263 77 231 4410", email: "ops@mavambo.co.zw", city: "Harare", tags: "commercial, repeat" },
-    { name: "Kestrel Cold Storage", company: "Kestrel Holdings", phone: "+263 71 884 2200", email: "facilities@kestrel.co.zw", city: "Harare", tags: "industrial" },
-    { name: "Avondale Family Trust", company: null, phone: "+263 77 902 1177", email: "avondaletrust@gmail.com", city: "Harare", tags: "residential" },
-    { name: "Eastgate Retail Park", company: "Eastgate Retail Ltd", phone: "+263 24 245 9900", email: "admin@eastgateretail.co.zw", city: "Harare", tags: "commercial" },
-    { name: "Chisipite Schools Trust", company: "Chisipite Schools", phone: "+263 77 445 3321", email: "bursar@chisipite.ac.zw", city: "Harare", tags: "education, tender" },
-    { name: "Borrowdale Brooke HOA", company: "Borrowdale Brooke Homeowners", phone: "+263 78 220 1145", email: "estate@brookehoa.co.zw", city: "Harare", tags: "estate, repeat" },
-    { name: "Nyanga Lodge", company: "Nyanga Highlands Lodge", phone: "+263 77 660 2210", email: "gm@nyangalodge.co.zw", city: "Nyanga", tags: "hospitality" },
-    { name: "Greendale Clinic", company: "Greendale Medical Centre", phone: "+263 71 330 7788", email: "admin@greendaleclinic.co.zw", city: "Harare", tags: "healthcare" },
+    { name: "Mavambo Properties", company: "Mavambo Property Holdings", phone: "+263 00 000 0000", email: "ops@example.com", city: "Harare", tags: "commercial, repeat" },
+    { name: "Kestrel Cold Storage", company: "Kestrel Holdings", phone: "+263 00 000 0000", email: "facilities@example.com", city: "Harare", tags: "industrial" },
+    { name: "Avondale Family Trust", company: null, phone: "+263 00 000 0000", email: "avondaletrust@example.com", city: "Harare", tags: "residential" },
+    { name: "Eastgate Retail Park", company: "Eastgate Retail Ltd", phone: "+263 00 000 0000", email: "admin@example.com", city: "Harare", tags: "commercial" },
+    { name: "Chisipite Schools Trust", company: "Chisipite Schools", phone: "+263 00 000 0000", email: "bursar@example.com", city: "Harare", tags: "education, tender" },
+    { name: "Borrowdale Brooke HOA", company: "Borrowdale Brooke Homeowners", phone: "+263 00 000 0000", email: "estate@example.com", city: "Harare", tags: "estate, repeat" },
+    { name: "Nyanga Lodge", company: "Nyanga Highlands Lodge", phone: "+263 00 000 0000", email: "gm@example.com", city: "Nyanga", tags: "hospitality" },
+    { name: "Greendale Clinic", company: "Greendale Medical Centre", phone: "+263 00 000 0000", email: "admin@example.com", city: "Harare", tags: "healthcare" },
   ];
 
   const customers = [];
@@ -508,8 +508,8 @@ async function main() {
         currency: "USD",
         teamId: e.team,
         status: "ACTIVE",
-        email: `${e.name.split(" ")[0].toLowerCase()}@hillsidebuilders.co.zw`,
-        phone: "+263 77 555 01" + String(employeeSeeds.indexOf(e) + 10),
+        email: `${e.name.split(" ")[0].toLowerCase()}@example.com`,
+        phone: "+263 00 000 0000",
         hireDate: daysAgo(400 - employeeSeeds.indexOf(e) * 40),
       },
     });
@@ -518,9 +518,9 @@ async function main() {
   // ---- suppliers, inventory, POs
   const suppliers = [];
   for (const s of [
-    { name: "Buildwise Hardware", category: "Cement & aggregates", phone: "+263 24 266 9911", email: "sales@buildwise.co.zw" },
-    { name: "ZimRoof", category: "Roofing", phone: "+263 77 441 2200", email: "orders@zimroof.co.zw" },
-    { name: "Clearview Glass", category: "Glazing", phone: "+263 71 220 3344", email: "info@clearview.co.zw" },
+    { name: "Buildwise Hardware", category: "Cement & aggregates", phone: "+263 00 000 0000", email: "sales@example.com" },
+    { name: "ZimRoof", category: "Roofing", phone: "+263 00 000 0000", email: "orders@example.com" },
+    { name: "Clearview Glass", category: "Glazing", phone: "+263 00 000 0000", email: "info@example.com" },
   ]) {
     suppliers.push(await prisma.supplier.create({ data: { businessId: hillside.id, ...s } }));
   }
@@ -715,8 +715,8 @@ async function main() {
       industry: "plumbing",
       country: "ZW",
       baseCurrency: "USD",
-      email: "service@mavamboplumbing.co.zw",
-      phone: "+263 29 288 4411",
+      email: "service@example.com",
+      phone: "+263 00 000 0000",
       address: "8 Fife Street, Bulawayo",
       taxRate: 15,
       targetCents: 450_000,
@@ -738,9 +738,9 @@ async function main() {
 
   const mavamboCustomers = [];
   for (const c of [
-    { name: "Bulawayo Property Services", phone: "+263 29 288 1122", email: "maintenance@bps.co.zw", city: "Bulawayo" },
-    { name: "Hillside Senior School", phone: "+263 77 330 4411", email: "estate@hillsideschool.ac.zw", city: "Bulawayo" },
-    { name: "Selborne Flats", phone: "+263 71 550 2211", email: "caretaker@selborneflats.co.zw", city: "Bulawayo" },
+    { name: "Bulawayo Property Services", phone: "+263 00 000 0000", email: "maintenance@example.com", city: "Bulawayo" },
+    { name: "Hillside Senior School", phone: "+263 00 000 0000", email: "estate@example.com", city: "Bulawayo" },
+    { name: "Selborne Flats", phone: "+263 00 000 0000", email: "caretaker@example.com", city: "Bulawayo" },
   ]) {
     mavamboCustomers.push(
       await prisma.customer.create({ data: { businessId: mavambo.id, name: c.name, phone: c.phone, email: c.email, city: c.city } })
@@ -839,8 +839,8 @@ async function main() {
       industry: "electrical",
       country: "ZW",
       baseCurrency: "USD",
-      email: "hello@zambezisolar.co.zw",
-      phone: "+263 24 233 7788",
+      email: "hello@example.com",
+      phone: "+263 00 000 0000",
       address: "3 Kelvin Road North, Harare",
       taxRate: 15,
       targetCents: 800_000,
@@ -863,7 +863,7 @@ async function main() {
   });
 
   const solarCustomer = await prisma.customer.create({
-    data: { businessId: zambezi.id, name: "Greystone Office Park", phone: "+263 24 277 9911", email: "facilities@greystone.co.zw", city: "Harare" },
+    data: { businessId: zambezi.id, name: "Greystone Office Park", phone: "+263 00 000 0000", email: "facilities@example.com", city: "Harare" },
   });
   await prisma.lead.create({
     data: {
@@ -933,8 +933,8 @@ async function main() {
     data: [
       {
         name: "Tendai Mhofu",
-        email: "tendai@mhofuroofing.co.zw",
-        phone: "+263 77 812 3344",
+        email: "tendai@example.com",
+        phone: "+263 00 000 0000",
         company: "Mhofu Roofing",
         industry: "roofing",
         message: "We quote roofing jobs in USD but get paid partly in ZiG. Need invoices and payment tracking that respect both.",
@@ -942,7 +942,7 @@ async function main() {
       },
       {
         name: "Lerato Kgosi",
-        email: "lerato@kgosicleaning.co.bw",
+        email: "lerato@example.com",
         company: "Kgosi Cleaning",
         industry: "cleaning",
         message: "Interested in the Growth plan for a 12-person cleaning company in Gaborone. Does it support BWP invoicing?",
@@ -950,7 +950,7 @@ async function main() {
       },
       {
         name: "Grace Nyandoro",
-        email: "grace@avondaleinteriors.co.zw",
+        email: "grace@example.com",
         company: "Avondale Interiors",
         industry: "renovation",
         message: "Looking for a walkthrough of quotations and job profitability before we move off spreadsheets.",

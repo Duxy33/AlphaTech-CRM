@@ -55,8 +55,8 @@ describe("validation: email", () => {
 
 describe("validation: password policy", () => {
   it("accepts a compliant password", () => {
-    assert.equal(passwordProblem("AlphaTech2026!"), null);
-    assert.equal(passwordField(form({ password: "AlphaTech2026!" }), "password"), "AlphaTech2026!");
+    assert.equal(passwordProblem("FixturePassword123!"), null);
+    assert.equal(passwordField(form({ password: "FixturePassword123!" }), "password"), "FixturePassword123!");
   });
 
   it("rejects short, letter-only and number-only passwords", () => {
