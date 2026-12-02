@@ -22,8 +22,8 @@ export default function ErrorBoundary({
       <p className="eyebrow mt-8 mb-3">Something went wrong</p>
       <h1 className="display text-[30px] leading-tight">That action could not be completed.</h1>
       <p className="mt-3 text-[13px] leading-relaxed text-[var(--muted)]">
-        Nothing was saved. Try again — if it keeps happening, the workspace owner can check the
-        server log with the reference below.
+        The request could not be completed. Your changes may or may not have been saved — if it
+        keeps happening, the workspace owner can check the server log with the reference below.
       </p>
       {error.digest && (
         <code className="mt-3 rounded bg-[var(--panel)] px-2 py-1 text-[11px] text-[var(--faint)]">
