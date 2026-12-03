@@ -3,6 +3,7 @@
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
+import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import {
   createSession,
@@ -25,23 +26,162 @@ import {
   passwordField,
   requiredText,
   safeRedirectPath,
-  slugify,
-  ValidationError,
 } from "@/lib/validation";
+import { registerWithSlugRetry } from "@/lib/registration";
+import { sendWelcomeEmail, isEmailConfigured } from "@/lib/email";
 
 const INDUSTRY_SLUGS = INDUSTRIES.map((i) => i.slug);
 const CURRENCY_CODES = CURRENCIES.map((c) => c.code);
 
-/** Allocates a unique workspace slug, retrying with a numeric suffix. */
-async function allocateSlug(businessName: string) {
-  const base = slugify(businessName);
-  let slug = base;
-  let suffix = 0;
-  while (await prisma.business.findUnique({ where: { slug }, select: { id: true } })) {
-    suffix += 1;
-    slug = `${base}-${suffix}`;
-  }
-  return slug;
+/**
+ * Attempts to create a Business with a specific slug using the interactive
+ * transaction client `tx`, so the write belongs to the caller's transaction.
+ * On a slug unique-constraint violation the transaction rejects and rolls back
+ * fully — the caller awaits that rejection, then retries a different candidate
+ * in a fresh transaction.
+ */
+async function createBusinessWithSlug(
+  tx: Prisma.TransactionClient,
+  businessName: string,
+  slug: string,
+  industry: (typeof INDUSTRY_SLUGS)[number],
+  country: string,
+  baseCurrency: string,
+  email: string,
+  taxRate: number,
+): Promise<{ slug: string; business: { id: string; slug: string; name: string } }> {
+  const created = await tx.business.create({
+    data: {
+      name: businessName,
+      slug,
+      industry,
+      country,
+      baseCurrency,
+      email,
+      taxRate,
+    },
+    select: { id: true, slug: true, name: true },
+  });
+  return { slug, business: created };
+}
+
+/**
+ * Full registration attempt for one slug candidate. All user/workspace records
+ * are created inside a single transaction so a successful registration is
+ * atomic: user, business, membership, subscription, automations, notification
+ * and audit log either all land or none do. Called once per candidate inside
+ * the bounded retry loop; on a slug P2002 the transaction rolls back and the
+ * next candidate is tried in a fresh transaction.
+ */
+async function registerOneCandidate(
+  input: {
+    name: string;
+    email: string;
+    passwordHash: string;
+    phone: string | null;
+    businessName: string;
+    industry: (typeof INDUSTRY_SLUGS)[number];
+    currency: string;
+    country: string;
+    presetName: string;
+    trialEnds: Date;
+    slug: string;
+  },
+): Promise<{ user: { id: string; email: string; name: string; welcomeEmailSentAt: Date | null }; business: { id: string; slug: string; name: string } }> {
+  return await prisma.$transaction(async (tx) => {
+    const { business } = await createBusinessWithSlug(
+      tx,
+      input.businessName,
+      input.slug,
+      input.industry,
+      input.country,
+      input.currency,
+      input.email,
+      15,
+    );
+
+    const user = await tx.user.create({
+      data: {
+        name: input.name,
+        email: input.email,
+        passwordHash: input.passwordHash,
+        phone: input.phone,
+      },
+    });
+
+    await tx.membership.create({
+      data: { userId: user.id, businessId: business.id, role: "OWNER" },
+    });
+
+    await tx.subscription.create({
+      data: {
+        businessId: business.id,
+        plan: "GROWTH",
+        status: "TRIAL",
+        seats: PLAN.GROWTH.seats,
+        priceCents: PLAN.GROWTH.priceCents,
+        currency: "USD",
+        trialEndsAt: input.trialEnds,
+        currentPeriodEnd: input.trialEnds,
+      },
+    });
+
+    await tx.automation.createMany({
+      data: [
+        {
+          businessId: business.id,
+          name: "Welcome every new enquiry",
+          description: "Creates a follow-up task when a lead is captured.",
+          trigger: "LEAD_CREATED",
+          action: "CREATE_TASK",
+          actionConfig: JSON.stringify({
+            title: "Call the new enquiry within 2 hours",
+            dueInDays: 1,
+            priority: "HIGH",
+          }),
+        },
+        {
+          businessId: business.id,
+          name: "Chase accepted quotations",
+          description: "Flags accepted quotes so a job is scheduled promptly.",
+          trigger: "QUOTE_ACCEPTED",
+          action: "NOTIFY",
+          actionConfig: JSON.stringify({
+            title: "Quotation accepted — schedule the job",
+            href: "/app/jobs",
+          }),
+        },
+      ],
+    });
+
+    await tx.notification.create({
+      data: {
+        businessId: business.id,
+        title: `Welcome to AlphaTech, ${input.name.split(" ")[0]}`,
+        body: `Your ${input.presetName.toLowerCase()} workspace is ready. Start by adding a customer or capturing a lead.`,
+        type: "SUCCESS",
+        href: "/app/customers",
+      },
+    });
+
+    await tx.auditLog.create({
+      data: {
+        businessId: business.id,
+        userId: user.id,
+        actorName: user.name,
+        action: "business.created",
+        entityType: "business",
+        entityId: business.id,
+        metadata: JSON.stringify({
+          industry: input.industry,
+          currency: input.currency,
+          trialEnds: input.trialEnds,
+        }),
+      },
+    });
+
+    return { user, business };
+  });
 }
 
 export async function registerAction(formData: FormData) {
@@ -92,104 +232,64 @@ export async function registerAction(formData: FormData) {
 
   const passwordHash = await hashPassword(input.password);
   const preset = industryPreset(input.industry);
-  const slug = await allocateSlug(input.businessName);
   const trialEnds = new Date(Date.now() + 14 * 86_400_000);
 
-  const result = await prisma.$transaction(async (tx) => {
-    const user = await tx.user.create({
-      data: {
-        name: input.name,
-        email: input.email,
-        passwordHash,
-        phone: input.phone,
-      },
-    });
+  // Each candidate runs in its own transaction, and the retry loop awaits the
+  // rejection, so a failed transaction has rolled back before the next slug
+  // candidate starts in a fresh one. A duplicate email that slipped past the
+  // precheck (concurrent sign-up) resolves to the precheck's redirect rather
+  // than the error boundary.
+  const outcome = await registerWithSlugRetry(input.businessName, (slug) =>
+    registerOneCandidate({
+      name: input.name,
+      email: input.email,
+      passwordHash,
+      phone: input.phone,
+      businessName: input.businessName,
+      industry: input.industry,
+      currency: input.currency,
+      country: input.country,
+      presetName: preset.name,
+      trialEnds,
+      slug,
+    }),
+  );
 
-    const business = await tx.business.create({
-      data: {
-        name: input.businessName,
-        slug,
-        industry: input.industry,
-        country: input.country,
-        baseCurrency: input.currency,
-        email: input.email,
-        taxRate: 15,
-      },
-    });
+  if (outcome.status === "duplicate-email") redirect(outcome.redirectTo);
 
-    await tx.membership.create({
-      data: { userId: user.id, businessId: business.id, role: "OWNER" },
-    });
+  const result = outcome.result;
 
-    await tx.subscription.create({
-      data: {
-        businessId: business.id,
-        plan: "GROWTH",
-        status: "TRIAL",
-        seats: PLAN.GROWTH.seats,
-        priceCents: PLAN.GROWTH.priceCents,
-        currency: "USD",
-        trialEndsAt: trialEnds,
-        currentPeriodEnd: trialEnds,
-      },
-    });
-
-    await tx.automation.createMany({
-      data: [
-        {
-          businessId: business.id,
-          name: "Welcome every new enquiry",
-          description: "Creates a follow-up task when a lead is captured.",
-          trigger: "LEAD_CREATED",
-          action: "CREATE_TASK",
-          actionConfig: JSON.stringify({
-            title: "Call the new enquiry within 2 hours",
-            dueInDays: 1,
-            priority: "HIGH",
-          }),
-        },
-        {
-          businessId: business.id,
-          name: "Chase accepted quotations",
-          description: "Flags accepted quotes so a job is scheduled promptly.",
-          trigger: "QUOTE_ACCEPTED",
-          action: "NOTIFY",
-          actionConfig: JSON.stringify({
-            title: "Quotation accepted — schedule the job",
-            href: "/app/jobs",
-          }),
-        },
-      ],
-    });
-
-    await tx.notification.create({
-      data: {
-        businessId: business.id,
-        title: `Welcome to AlphaTech, ${input.name.split(" ")[0]}`,
-        body: `Your ${preset.name.toLowerCase()} workspace is ready. Start by adding a customer or capturing a lead.`,
-        type: "SUCCESS",
-        href: "/app/customers",
-      },
-    });
-
-    await tx.auditLog.create({
-      data: {
-        businessId: business.id,
-        userId: user.id,
-        actorName: user.name,
-        action: "business.created",
-        entityType: "business",
-        entityId: business.id,
-        metadata: JSON.stringify({
-          industry: input.industry,
-          currency: input.currency,
-          trialEnds,
-        }),
-      },
-    });
-
-    return { user, business };
-  });
+  // Send a welcome email after the registration transaction has committed.
+  // Delivery failures are logged but never roll back the account/workspace,
+  // and an already-sent welcome is skipped so a retried registration stays
+  // single-welcome. The email is sent from the connected Gmail account
+  // (createwithalphatech@gmail.com) and is never spoofed.
+  if (isEmailConfigured() && !result.user.welcomeEmailSentAt) {
+    try {
+      await sendWelcomeEmail({
+        to: result.user.email,
+        businessName: result.business.name,
+        userName: result.user.name,
+        appUrl: process.env.APP_URL || "https://127.0.0.1:3443",
+      });
+    } catch (emailError) {
+      await logAudit({
+        businessId: result.business.id,
+        userId: result.user.id,
+        actorName: result.user.name,
+        action: "welcome_email_failed",
+        entityType: "user",
+        entityId: result.user.id,
+        metadata: { reason: emailError instanceof Error ? emailError.message : String(emailError) },
+        ip: null,
+      }).catch(() => {});
+    } finally {
+      await prisma.user.update({
+        where: { id: result.user.id },
+        data: { welcomeEmailSentAt: new Date() },
+      });
+    }
+  }
 
   await createSession(result.user.id);
   await setActiveBusiness(result.business.id);
@@ -313,30 +413,52 @@ export async function createBusinessAction(formData: FormData) {
     redirect(`/onboarding?error=${errorCode(error, "missing")}`);
   }
 
-  const slug = await allocateSlug(businessName);
   const trialEnds = new Date(Date.now() + 14 * 86_400_000);
 
-  const business = await prisma.$transaction(async (tx) => {
-    const created = await tx.business.create({
-      data: { name: businessName, slug, industry, baseCurrency: currency },
+  // Onboarding uses the same retry loop as registration: each candidate is
+  // tried in its own transaction, and a Business.slug unique-constraint
+  // violation rolls that transaction back before the next candidate starts.
+  const outcome = await registerWithSlugRetry(businessName, async (slug) => {
+    const { business } = await prisma.$transaction(async (tx) => {
+      const created = await createBusinessWithSlug(
+        tx,
+        businessName,
+        slug,
+        industry,
+        "ZW",
+        currency,
+        user.email,
+        15,
+      );
+
+      await tx.membership.create({
+        data: { userId: user.id, businessId: created.business.id, role: "OWNER" },
+      });
+      await tx.subscription.create({
+        data: {
+          businessId: created.business.id,
+          plan: "GROWTH",
+          status: "TRIAL",
+          seats: PLAN.GROWTH.seats,
+          priceCents: PLAN.GROWTH.priceCents,
+          trialEndsAt: trialEnds,
+          currentPeriodEnd: trialEnds,
+        },
+      });
+      return created;
     });
-    await tx.membership.create({
-      data: { userId: user.id, businessId: created.id, role: "OWNER" },
-    });
-    await tx.subscription.create({
-      data: {
-        businessId: created.id,
-        plan: "GROWTH",
-        status: "TRIAL",
-        seats: PLAN.GROWTH.seats,
-        priceCents: PLAN.GROWTH.priceCents,
-        trialEndsAt: trialEnds,
-        currentPeriodEnd: trialEnds,
-      },
-    });
-    return created;
+
+    return business;
   });
 
+  // Workspace creation writes no unique email column (Business.email is not
+  // unique), so a duplicate-email outcome cannot come from this flow.
+  if (outcome.status === "duplicate-email") {
+    throw new Error("Unexpected duplicate email while creating a workspace");
+  }
+
+  // Post-commit side effects stay outside the transaction, as in registration.
+  const business = outcome.result;
   await setActiveBusiness(business.id);
   await logAudit({
     businessId: business.id,
@@ -345,6 +467,7 @@ export async function createBusinessAction(formData: FormData) {
     action: "business.created",
     entityType: "business",
     entityId: business.id,
+    metadata: { businessName: business.name },
   });
   redirect("/app/dashboard");
 }
