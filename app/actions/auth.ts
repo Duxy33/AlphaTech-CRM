@@ -26,54 +26,16 @@ import {
   passwordField,
   requiredText,
   safeRedirectPath,
-  slugify,
 } from "@/lib/validation";
+import {
+  isSlugConstraintViolation,
+  registerWithSlugRetry,
+  slugCandidates,
+} from "@/lib/registration";
 import { sendWelcomeEmail, isEmailConfigured } from "@/lib/email";
 
 const INDUSTRY_SLUGS = INDUSTRIES.map((i) => i.slug);
 const CURRENCY_CODES = CURRENCIES.map((c) => c.code);
-
-/**
- * Generates slug candidates for a business name: the base slug first, then
- * base-1, base-2, ... up to a bounded number of attempts.
- */
-function slugCandidates(businessName: string) {
-  const base = slugify(businessName);
-  const candidates: string[] = [base];
-  for (let i = 1; i <= 20; i += 1) {
-    candidates.push(`${base}-${i}`);
-  }
-  return candidates;
-}
-
-/**
- * Returns true when a Prisma P2002 error is specifically for the unique
- * constraint on Business.slug.
- *
- * Prisma surfaces the violated constraint's columns in error.meta.target
- * (e.g. ["slug"] for Business.slug, ["email"] for User.email). We only retry
- * slug collisions; any other unique violation (including a duplicate email
- * that slips past the earlier check under race conditions) is thrown and
- * surfaces through the error boundary.
- */
-function isSlugConstraintViolation(error: unknown): boolean {
-  if (!(error instanceof Prisma.PrismaClientKnownRequestError)) return false;
-  if (error.code !== "P2002") return false;
-  const target = (error.meta as { target?: string[] } | null)?.target;
-  return Array.isArray(target) && target.length === 1 && target[0] === "slug";
-}
-
-/**
- * Returns true when a Prisma P2002 error is a duplicate on User.email. In the
- * registration transaction User.email is the only unique email column written
- * (Business.email is not unique), so target ["email"] is attributable to it.
- */
-function isDuplicateEmailViolation(error: unknown): boolean {
-  if (!(error instanceof Prisma.PrismaClientKnownRequestError)) return false;
-  if (error.code !== "P2002") return false;
-  const target = (error.meta as { target?: string[] } | null)?.target;
-  return Array.isArray(target) && target.length === 1 && target[0] === "email";
-}
 
 /**
  * Attempts to create a Business with a specific slug using the interactive
@@ -276,77 +238,66 @@ export async function registerAction(formData: FormData) {
   const preset = industryPreset(input.industry);
   const trialEnds = new Date(Date.now() + 14 * 86_400_000);
 
-  // Each candidate is tried in its own transaction. On a slug
-  // unique-constraint violation the transaction rolls back fully and the next
-  // candidate is tried in a fresh transaction. Any other error (including a
-  // duplicate email under race conditions) is thrown and surfaces through the
-  // error boundary.
-  const candidates = slugCandidates(input.businessName);
-  let lastError: unknown | null = null;
+  // Each candidate runs in its own transaction, and the retry loop awaits the
+  // rejection, so a failed transaction has rolled back before the next slug
+  // candidate starts in a fresh one. A duplicate email that slipped past the
+  // precheck (concurrent sign-up) resolves to the precheck's redirect rather
+  // than the error boundary.
+  const outcome = await registerWithSlugRetry(input.businessName, (slug) =>
+    registerOneCandidate({
+      name: input.name,
+      email: input.email,
+      passwordHash,
+      phone: input.phone,
+      businessName: input.businessName,
+      industry: input.industry,
+      currency: input.currency,
+      country: input.country,
+      presetName: preset.name,
+      trialEnds,
+      slug,
+    }),
+  );
 
-  for (const slug of candidates) {
+  if (outcome.status === "duplicate-email") redirect(outcome.redirectTo);
+
+  const result = outcome.result;
+
+  // Send a welcome email after the registration transaction has committed.
+  // Delivery failures are logged but never roll back the account/workspace,
+  // and an already-sent welcome is skipped so a retried registration stays
+  // single-welcome. The email is sent from the connected Gmail account
+  // (createwithalphatech@gmail.com) and is never spoofed.
+  if (isEmailConfigured() && !result.user.welcomeEmailSentAt) {
     try {
-      const result = await registerOneCandidate({
-        name: input.name,
-        email: input.email,
-        passwordHash,
-        phone: input.phone,
-        businessName: input.businessName,
-        industry: input.industry,
-        currency: input.currency,
-        country: input.country,
-        presetName: preset.name,
-        trialEnds,
-        slug,
+      await sendWelcomeEmail({
+        to: result.user.email,
+        businessName: result.business.name,
+        userName: result.user.name,
+        appUrl: process.env.APP_URL || "https://127.0.0.1:3443",
       });
-
-      // Send a welcome email after the registration transaction has committed.
-      // Delivery failures are logged but never roll back the account/workspace,
-      // and an already-sent welcome is skipped so a retried registration stays
-      // single-welcome. The email is sent from the connected Gmail account
-      // (createwithalphatech@gmail.com) and is never spoofed.
-      if (isEmailConfigured() && !result.user.welcomeEmailSentAt) {
-        try {
-          await sendWelcomeEmail({
-            to: result.user.email,
-            businessName: result.business.name,
-            userName: result.user.name,
-            appUrl: process.env.APP_URL || "https://127.0.0.1:3443",
-          });
-        } catch (emailError) {
-          await logAudit({
-            businessId: result.business.id,
-            userId: result.user.id,
-            actorName: result.user.name,
-            action: "welcome_email_failed",
-            entityType: "user",
-            entityId: result.user.id,
-            metadata: { reason: emailError instanceof Error ? emailError.message : String(emailError) },
-            ip: null,
-          }).catch(() => {});
-        } finally {
-          await prisma.user.update({
-            where: { id: result.user.id },
-            data: { welcomeEmailSentAt: new Date() },
-          });
-        }
-      }
-
-      await createSession(result.user.id);
-      await setActiveBusiness(result.business.id);
-      redirect("/app/dashboard");
-    } catch (error) {
-      // A duplicate email that slipped past the precheck (concurrent sign-up)
-      // is safely identifiable: User.email is the only unique email column the
-      // registration transaction writes, so P2002 target ["email"] is that row.
-      if (isDuplicateEmailViolation(error)) redirect("/register?error=exists");
-      lastError = error;
-      if (isSlugConstraintViolation(error)) continue;
-      throw error;
+    } catch (emailError) {
+      await logAudit({
+        businessId: result.business.id,
+        userId: result.user.id,
+        actorName: result.user.name,
+        action: "welcome_email_failed",
+        entityType: "user",
+        entityId: result.user.id,
+        metadata: { reason: emailError instanceof Error ? emailError.message : String(emailError) },
+        ip: null,
+      }).catch(() => {});
+    } finally {
+      await prisma.user.update({
+        where: { id: result.user.id },
+        data: { welcomeEmailSentAt: new Date() },
+      });
     }
   }
 
-  throw lastError;
+  await createSession(result.user.id);
+  await setActiveBusiness(result.business.id);
+  redirect("/app/dashboard");
 }
 
 /**
