@@ -27,11 +27,7 @@ import {
   requiredText,
   safeRedirectPath,
 } from "@/lib/validation";
-import {
-  isSlugConstraintViolation,
-  registerWithSlugRetry,
-  slugCandidates,
-} from "@/lib/registration";
+import { registerWithSlugRetry } from "@/lib/registration";
 import { sendWelcomeEmail, isEmailConfigured } from "@/lib/email";
 
 const INDUSTRY_SLUGS = INDUSTRIES.map((i) => i.slug);
@@ -419,60 +415,59 @@ export async function createBusinessAction(formData: FormData) {
 
   const trialEnds = new Date(Date.now() + 14 * 86_400_000);
 
-  // Each candidate is tried in its own transaction. On a slug
-  // unique-constraint violation the transaction rolls back fully and the next
-  // candidate is tried in a fresh transaction.
-  const candidates = slugCandidates(businessName);
-  let lastError: unknown | null = null;
+  // Onboarding uses the same retry loop as registration: each candidate is
+  // tried in its own transaction, and a Business.slug unique-constraint
+  // violation rolls that transaction back before the next candidate starts.
+  const outcome = await registerWithSlugRetry(businessName, async (slug) => {
+    const { business } = await prisma.$transaction(async (tx) => {
+      const created = await createBusinessWithSlug(
+        tx,
+        businessName,
+        slug,
+        industry,
+        "ZW",
+        currency,
+        user.email,
+        15,
+      );
 
-  for (const slug of candidates) {
-    try {
-      const { business } = await prisma.$transaction(async (tx) => {
-        const created = await createBusinessWithSlug(
-          tx,
-          businessName,
-          slug,
-          industry,
-          "ZW",
-          currency,
-          user.email,
-          15,
-        );
-
-        await tx.membership.create({
-          data: { userId: user.id, businessId: created.business.id, role: "OWNER" },
-        });
-        await tx.subscription.create({
-          data: {
-            businessId: created.business.id,
-            plan: "GROWTH",
-            status: "TRIAL",
-            seats: PLAN.GROWTH.seats,
-            priceCents: PLAN.GROWTH.priceCents,
-            trialEndsAt: trialEnds,
-            currentPeriodEnd: trialEnds,
-          },
-        });
-        return created;
+      await tx.membership.create({
+        data: { userId: user.id, businessId: created.business.id, role: "OWNER" },
       });
-
-      await setActiveBusiness(business.id);
-      await logAudit({
-        businessId: business.id,
-        userId: user.id,
-        actorName: user.name,
-        action: "business.created",
-        entityType: "business",
-        entityId: business.id,
-        metadata: { businessName: business.name },
+      await tx.subscription.create({
+        data: {
+          businessId: created.business.id,
+          plan: "GROWTH",
+          status: "TRIAL",
+          seats: PLAN.GROWTH.seats,
+          priceCents: PLAN.GROWTH.priceCents,
+          trialEndsAt: trialEnds,
+          currentPeriodEnd: trialEnds,
+        },
       });
-      redirect("/app/dashboard");
-    } catch (error) {
-      lastError = error;
-      if (isSlugConstraintViolation(error)) continue;
-      throw error;
-    }
+      return created;
+    });
+
+    return business;
+  });
+
+  // Workspace creation writes no unique email column (Business.email is not
+  // unique), so a duplicate-email outcome cannot come from this flow.
+  if (outcome.status === "duplicate-email") {
+    throw new Error("Unexpected duplicate email while creating a workspace");
   }
 
-  throw lastError;
+  // Post-commit side effects stay outside the transaction, as in registration.
+  const business = outcome.result;
+  await setActiveBusiness(business.id);
+  await logAudit({
+    businessId: business.id,
+    userId: user.id,
+    actorName: user.name,
+    action: "business.created",
+    entityType: "business",
+    entityId: business.id,
+    metadata: { businessName: business.name },
+  });
+  redirect("/app/dashboard");
 }
