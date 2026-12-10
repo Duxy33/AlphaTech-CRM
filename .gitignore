@@ -14,3 +14,10 @@ diff.err
 .vercel/
 coverage/
 .DS_Store
+
+# Generated artifacts from running Next.js inside app/ (root-level equivalents are canonical)
+/app/next-env.d.ts
+/app/tsconfig.json
+
+# Bun lockfile (project canonical lockfile is package-lock.json / npm)
+bun.lock
