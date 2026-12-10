@@ -13,6 +13,7 @@
     "smoke": "node scripts/smoke.mjs",
     "test:regression": "node scripts/regression.mjs",
     "db:migrate": "prisma migrate deploy",
+    "db:migrate:postgres": "prisma migrate deploy --schema prisma/postgres/schema.prisma",
     "db:push": "prisma db push",
     "db:seed": "tsx prisma/seed.ts",
     "setup": "prisma db push && tsx prisma/seed.ts"
@@ -22,6 +23,7 @@
   },
   "dependencies": {
     "@prisma/client": "6.16.2",
+    "googleapis": "^190.0.0",
     "next": "^15.5.29",
     "react": "19.1.0",
     "react-dom": "19.1.0"
@@ -34,6 +36,7 @@
     "prisma": "6.16.2",
     "tailwindcss": "4.1.13",
     "tsx": "4.20.5",
-    "typescript": "5.9.2"
+    "typescript": "5.9.2",
+    "yaml": "^2.9.1"
   }
 }
