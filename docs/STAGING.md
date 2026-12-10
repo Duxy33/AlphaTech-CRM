@@ -190,11 +190,29 @@ welcome emails. Production email is enabled only with explicit approval; see
 
 `User.welcomeEmailSentAt` is a nullable DateTime column added to the schema to
 deduplicate welcome emails: if the column is already set, the welcome is skipped.
-Add it to the staging PostgreSQL database with:
+It ships in the PostgreSQL migration set as
+`prisma/postgres/migrations/0002_welcome_email_sent_at`. Apply all PostgreSQL
+migrations with:
 
 ```
-ALTER TABLE "User" ADD COLUMN "welcomeEmailSentAt" TIMESTAMP(3);
+npm run db:migrate:postgres
 ```
+
+Do not add the column by hand: a manual `ALTER TABLE` leaves the migration
+history out of sync, so a later `prisma migrate deploy` cannot be trusted.
+
+If `welcomeEmailSentAt` was already added by hand on a database (for example an
+earlier manual `ALTER TABLE`), `prisma migrate deploy` fails when it tries to
+apply `0002_welcome_email_sent_at` because the column already exists. Mark that
+migration as already applied first, then deploy:
+
+```
+DATABASE_URL=... npx prisma migrate resolve --applied 0002_welcome_email_sent_at --schema prisma/postgres/schema.prisma
+npm run db:migrate:postgres
+```
+
+Only use `migrate resolve --applied` when the column is genuinely present: it
+records the migration in history without running its SQL.
 
 Staging also needs `APP_URL=https://127.0.0.1:3443` (the staging TLS endpoint)
 so the sign-in link in welcome emails points to the staging URL rather than the
