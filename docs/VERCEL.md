@@ -23,7 +23,7 @@ this document prepares Vercel + Neon as the **approved fallback**.
 | Name | Required | Where used | Notes |
 | --- | --- | --- | --- |
 | `DATABASE_URL` | Yes | Prisma runtime | Pooled Postgres URL. On Neon use the `-pooler` host with `?sslmode=require&pgbouncer=true&connection_limit=5`. |
-| `DIRECT_DATABASE_URL` | Yes (migrations) | `prisma migrate deploy` | Direct (non-pooled) URL for migrations and `pg_dump`. Set in CI, not necessarily in Vercel. |
+| `DIRECT_DATABASE_URL` | Yes (migrations) | `prisma migrate deploy` | Direct (non-pooled) URL for migrations and `pg_dump`. Required in each Vercel environment; the build fails if it is missing. |
 | `AUTH_SECRET` | Yes | session fingerprinting | ≥ 32 random bytes. Generate with `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`. Unique per environment. |
 | `APP_URL` | Recommended | invitation links | Exact HTTPS origin, e.g. `https://app.example.com`. No trailing slash. |
 | `OPENAI_API_KEY` | Optional | AI assistant | Server-only. Leave blank to keep AI in "not configured" state. |
@@ -49,8 +49,9 @@ Do not commit `.env`. `.gitignore` already excludes it.
       `npm run db:migrate:postgres` before `npm run build:postgres`, so a failed
       migration fails the build and the previous deployment stays live. Set
       `DIRECT_DATABASE_URL` (the direct, non-pooled URL) in each Vercel
-      environment; the build falls back to `DATABASE_URL` only when it is unset.
-      Preview environments must point at their own database.
+      environment. If it is missing, the build fails with a clear message and
+      does not fall back to the pooled URL. Preview environments must point at
+      their own database.
 - [ ] Never run `prisma db push` or the seed against a shared/production database.
       `prisma/seed.ts` deletes and recreates the demo workspaces.
 - [ ] Turn on Neon PITR/history (7 days on Launch) and schedule a nightly logical

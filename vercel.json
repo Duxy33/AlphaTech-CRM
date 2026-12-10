@@ -1,7 +1,7 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": "nextjs",
-  "buildCommand": "DATABASE_URL=\"${DIRECT_DATABASE_URL:-$DATABASE_URL}\" npm run db:migrate:postgres && npm run build:postgres",
+  "buildCommand": "node scripts/migrate-postgres.mjs && npm run build:postgres",
   "installCommand": "npm ci",
   "regions": ["fra1"],
   "functions": {
