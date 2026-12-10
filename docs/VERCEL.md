@@ -45,8 +45,12 @@ Do not commit `.env`. `.gitignore` already excludes it.
       when using the pooler (the datasource currently has only `url`). This is a
       one-line edit applied at the same time as the pooled URL; do not add it before
       the variable exists or `prisma generate` fails.
-- [ ] Apply migrations once from CI before the first deployment:
-      `DATABASE_URL="$DIRECT_DATABASE_URL" npx prisma migrate deploy --schema prisma/postgres/schema.prisma`
+- [ ] Migrations run before every deploy. `vercel.json` runs
+      `npm run db:migrate:postgres` before `npm run build:postgres`, so a failed
+      migration fails the build and the previous deployment stays live. Set
+      `DIRECT_DATABASE_URL` (the direct, non-pooled URL) in each Vercel
+      environment; the build falls back to `DATABASE_URL` only when it is unset.
+      Preview environments must point at their own database.
 - [ ] Never run `prisma db push` or the seed against a shared/production database.
       `prisma/seed.ts` deletes and recreates the demo workspaces.
 - [ ] Turn on Neon PITR/history (7 days on Launch) and schedule a nightly logical
