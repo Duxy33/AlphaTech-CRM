@@ -1,0 +1,92 @@
+name: Pull Request Checks
+
+on:
+  pull_request:
+    types:
+      - opened
+      - reopened
+      - synchronize
+      - ready_for_review
+
+concurrency:
+  group: ci-pr-${{ github.event.number }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    name: Typecheck, tests, Postgres migrations
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: alphatech_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d alphatech_ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      AUTH_SECRET: ci-only-secret-not-used-in-production
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Use Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      # Generate the same client that the Vercel build uses, so a type error
+      # against the Postgres schema fails here and not in production.
+      - name: Generate Prisma client (Postgres)
+        run: npx prisma generate --schema prisma/postgres/schema.prisma
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Tests
+        run: npm test
+
+      # A migration that does not apply to an empty database breaks the deploy.
+      # DATABASE_URL is set only here: the unit tests have no database and
+      # expect the local SQLite path.
+      - name: Apply Postgres migrations to a clean database
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/alphatech_ci?schema=public
+        run: npm run db:migrate:postgres
+
+      # Catches a schema edit that was made without a migration. The deploy
+      # would otherwise run against the old tables.
+      - name: Fail when migrations do not match the Postgres schema
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/alphatech_ci?schema=public
+        run: |
+          set +e
+          npx prisma migrate diff \
+            --from-url "$DATABASE_URL" \
+            --to-schema-datamodel prisma/postgres/schema.prisma \
+            --exit-code > migrate-diff.txt 2>&1
+          status=$?
+          if [ "$status" -eq 2 ]; then
+            echo "::error::prisma/postgres/schema.prisma has changes with no migration. Add a migration with: npx prisma migrate dev --schema prisma/postgres/schema.prisma"
+            cat migrate-diff.txt
+            exit 1
+          fi
+          if [ "$status" -ne 0 ]; then
+            echo "::error::prisma migrate diff failed."
+            cat migrate-diff.txt
+            exit 1
+          fi
+          echo "Migrations match the Postgres schema."
