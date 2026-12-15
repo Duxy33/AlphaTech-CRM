@@ -17,7 +17,7 @@ permissions:
 
 jobs:
   checks:
-    name: Typecheck, tests, Postgres migrations
+    name: Typecheck, tests, migrations, build
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -90,3 +90,11 @@ jobs:
             exit 1
           fi
           echo "Migrations match the Postgres schema."
+
+      # Same command and client that Vercel runs. The root layout reads cookies,
+      # so today no page reads the database at build time. The URL is still set:
+      # if a page later reads data during the build, it has a migrated database.
+      - name: Build (Postgres)
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/alphatech_ci?schema=public
+        run: npm run build:postgres
