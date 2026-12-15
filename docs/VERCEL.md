@@ -157,3 +157,5 @@ The workflow cannot be fully verified without a valid Neon project and API key. 
 ### Conflicts with Render recommendation
 
 The Neon branch workflow is tied to Neon, which is the database vendor for the Vercel fallback path. If the team stays with Render Postgres (recommended), this workflow is not needed and can be removed or repurposed. It does not conflict with Render itself, only with the choice of database vendor.
+
+<!-- ci-smoke-test: temporary line for the pull request CI check. -->
