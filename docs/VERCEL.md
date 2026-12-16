@@ -54,6 +54,8 @@ Do not commit `.env`. `.gitignore` already excludes it.
       their own database.
 - [ ] Never run `prisma db push` or the seed against a shared/production database.
       `prisma/seed.ts` deletes and recreates the demo workspaces.
+- [ ] Pull request CI must pass before merge: typecheck, tests, the Postgres
+      migration check and the Postgres build (see section 9).
 - [ ] Turn on Neon PITR/history (7 days on Launch) and schedule a nightly logical
       dump to object storage.
 
@@ -157,3 +159,27 @@ The workflow cannot be fully verified without a valid Neon project and API key. 
 ### Conflicts with Render recommendation
 
 The Neon branch workflow is tied to Neon, which is the database vendor for the Vercel fallback path. If the team stays with Render Postgres (recommended), this workflow is not needed and can be removed or repurposed. It does not conflict with Render itself, only with the choice of database vendor.
+
+## 9. Pull request CI checks
+
+Location: `.github/workflows/ci.yml`. The workflow runs on every pull request
+(opened, reopened, updated or marked ready for review).
+
+Each run does this:
+
+- installs dependencies and generates the Postgres Prisma client;
+- runs `npm run typecheck`;
+- runs `npm test`;
+- starts an empty Postgres 16 database and applies the migrations with
+  `npm run db:migrate:postgres`;
+- runs `prisma migrate diff --exit-code` from that database to
+  `prisma/postgres/schema.prisma`. The run fails when the schema has a change
+  with no migration;
+- runs `npm run build:postgres`, the same build that Vercel runs.
+
+The Postgres migration check must pass before merge. Do not merge a pull
+request while the "Typecheck, tests, migrations, build" check is red or still
+running. When you change `prisma/postgres/schema.prisma`, add a migration to
+`prisma/postgres/migrations` in the same pull request. Do not turn the check off
+to get a merge through: a migration that does not apply, or a schema change
+with no migration, also breaks the Vercel deploy.
