@@ -54,13 +54,37 @@ jobs:
       - name: Set branch expiration date
         run: echo "EXPIRES_AT=$(date -u --date '+14 days' +'%Y-%m-%dT%H:%M:%SZ')" >> "$GITHUB_ENV"
 
+      - name: Resolve parent branch
+        id: parent_branch
+        env:
+          NEON_PROJECT_ID: ${{ vars.NEON_PROJECT_ID }}
+          NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
+          NEON_PARENT_BRANCH: ${{ vars.NEON_PARENT_BRANCH }}
+        run: |
+          if [[ -n "$NEON_PARENT_BRANCH" ]]; then
+            echo "Using configured parent branch: $NEON_PARENT_BRANCH"
+            echo "name=$NEON_PARENT_BRANCH" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          branches="$(curl -fsS -H "Authorization: Bearer $NEON_API_KEY" -H "Accept: application/json" "https://console.neon.tech/api/v2/projects/$NEON_PROJECT_ID/branches?limit=1000")" || {
+            echo "::error::Could not list Neon branches. Check NEON_PROJECT_ID and NEON_API_KEY."
+            exit 1
+          }
+          parent="$(printf '%s' "$branches" | python3 -c 'import json, sys; data = json.load(sys.stdin); names = [b["name"] for b in data.get("branches", []) if b.get("default")]; print(names[0] if names else "")')"
+          if [[ -z "$parent" ]]; then
+            echo "::error::Could not find the Neon default branch. Set the repository variable NEON_PARENT_BRANCH to the parent branch name."
+            exit 1
+          fi
+          echo "Neon default branch: $parent"
+          echo "name=$parent" >> "$GITHUB_OUTPUT"
+
       - name: Create Neon Branch
         id: create_neon_branch
         uses: neondatabase/create-branch-action@v6
         with:
           project_id: ${{ vars.NEON_PROJECT_ID }}
           branch_name: preview/pr-${{ github.event.number }}-${{ needs.setup.outputs.branch }}
-          parent_branch: main
+          parent_branch: ${{ steps.parent_branch.outputs.name }}
           api_key: ${{ secrets.NEON_API_KEY }}
           expires_at: ${{ env.EXPIRES_AT }}
 

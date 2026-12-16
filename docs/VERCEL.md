@@ -123,8 +123,9 @@ Location: `.github/workflows/neon_workflow.yml`.
 ### What it does
 
 - On `pull_request` **opened / reopened / synchronize**: creates a temporary Neon
-  branch named `preview/pr-<PR-number>-<head-branch>` from the `main` parent branch,
-  valid for 14 days.
+  branch named `preview/pr-<PR-number>-<head-branch>` from the project's default
+  Neon branch (or from `NEON_PARENT_BRANCH` when that variable is set), valid for
+  14 days.
 - On `pull_request` **closed**: deletes that branch.
 - Uses `tj-actions/branch-names@v8` to derive the head branch name for the preview
   branch label.
@@ -135,8 +136,9 @@ Location: `.github/workflows/neon_workflow.yml`.
 | --- | --- | --- | --- |
 | `NEON_API_KEY` | Secret | Settings → Secrets and variables → Actions → Secrets → New repository secret | A Neon API key with permission to create/delete branches in the target project. Generate in Neon → Project settings → API keys. |
 | `NEON_PROJECT_ID` | Variable | Settings → Secrets and variables → Actions → Variables → New repository variable | The Neon project ID (e.g. `aged-wildflower-123456`). Found on the Neon project Settings page. |
+| `NEON_PARENT_BRANCH` | Variable (optional) | Settings → Secrets and variables → Actions → Variables → New repository variable | Parent branch name for preview branches. Leave unset to use the project's default Neon branch. |
 
-Both are referenced as `${{ secrets.NEON_API_KEY }}` and `${{ vars.NEON_PROJECT_ID }}` in the workflow. The workflow now fails fast with a clear message if either is missing, instead of surfacing a cryptic Axios 404.
+Both `NEON_API_KEY` and `NEON_PROJECT_ID` are required and referenced as `${{ secrets.NEON_API_KEY }}` and `${{ vars.NEON_PROJECT_ID }}` in the workflow. The workflow now fails fast with a clear message if either is missing, instead of surfacing a cryptic Axios 404.
 
 ### Why the previous workflow 404'd
 
@@ -145,7 +147,7 @@ The Axios 404 `Failed to create branch. AxiosError: Request failed with status c
 ### Other possible 404 causes (check if the settings above are correct)
 
 - The API key is valid but belongs to a different Neon account/organization than the project.
-- The project ID is correct but the project has no `main` branch (the action now specifies `parent_branch: main`; if your project's default branch is named differently, change `parent_branch` in the workflow).
+- The project ID is correct but the project has no branch named `main`. The workflow now looks up the project's default Neon branch with the Neon API, so a default branch with another name (for example `production`) works. To use a different parent branch, set the repository variable `NEON_PARENT_BRANCH`.
 - The branch name `preview/pr-<N>-<branch>` already exists and the action is reusing it — this returns 200, not 404, so it is not the cause of the reported failure.
 
 ### Verification without exposing the API key
