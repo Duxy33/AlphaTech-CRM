@@ -1,0 +1,158 @@
+name: Delete Neon preview branches for closed PRs
+
+on:
+  schedule:
+    - cron: "0 3 * * *"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: List what would be deleted without deleting anything
+        type: boolean
+        default: true
+
+concurrency:
+  group: neon-preview-cleanup
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  cleanup:
+    name: Delete preview branches for closed or missing PRs
+    runs-on: ubuntu-latest
+    steps:
+      - name: Validate required settings
+        env:
+          NEON_PROJECT_ID: ${{ vars.NEON_PROJECT_ID }}
+          NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
+        run: |
+          if [[ -z "$NEON_PROJECT_ID" ]]; then
+            echo "::error::Missing NEON_PROJECT_ID repository variable. Set it in Settings > Secrets and variables > Actions > Variables."
+            exit 1
+          fi
+          if [[ -z "$NEON_API_KEY" ]]; then
+            echo "::error::Missing NEON_API_KEY repository secret. Set it in Settings > Secrets and variables > Actions > Secrets."
+            exit 1
+          fi
+
+      - name: Delete preview branches for closed or missing PRs
+        env:
+          NEON_PROJECT_ID: ${{ vars.NEON_PROJECT_ID }}
+          NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
+          GITHUB_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run || 'false' }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json
+          import os
+          import re
+          import sys
+          import urllib.error
+          import urllib.parse
+          import urllib.request
+
+          neon_key = os.environ["NEON_API_KEY"]
+          project_id = os.environ["NEON_PROJECT_ID"]
+          gh_token = os.environ["GITHUB_TOKEN"]
+          repo = os.environ["GITHUB_REPOSITORY"]
+          dry_run = os.environ.get("DRY_RUN", "false").lower() == "true"
+          neon_api = f"https://console.neon.tech/api/v2/projects/{project_id}"
+          gh_api = "https://api.github.com"
+          neon_headers = {
+              "Authorization": f"Bearer {neon_key}",
+              "Accept": "application/json",
+          }
+          gh_headers = {
+              "Authorization": f"Bearer {gh_token}",
+              "Accept": "application/vnd.github+json",
+              "X-GitHub-Api-Version": "2022-11-28",
+          }
+
+
+          def call(url, headers, method="GET"):
+              req = urllib.request.Request(url, headers=headers, method=method)
+              try:
+                  with urllib.request.urlopen(req, timeout=30) as resp:
+                      body = resp.read().decode() or "{}"
+                      return resp.status, json.loads(body)
+              except urllib.error.HTTPError as err:
+                  body = err.read().decode(errors="replace")
+                  try:
+                      data = json.loads(body)
+                  except ValueError:
+                      data = {"message": body}
+                  return err.code, data
+              except (urllib.error.URLError, OSError) as err:
+                  return None, {"message": str(err)}
+
+
+          def check_pr(name):
+              # Branch names created by the PR workflow look like
+              # preview/pr-<number>-<head-branch>.
+              match = re.match(r"^preview/pr-(\d+)-", name)
+              if match:
+                  number = match.group(1)
+                  status, data = call(f"{gh_api}/repos/{repo}/pulls/{number}", gh_headers)
+                  if status == 200:
+                      state = data.get("state", "unknown")
+                      if state == "open":
+                          return "keep", f"PR #{number} is open"
+                      return "delete", f"PR #{number} is {state}"
+                  if status == 404:
+                      return "delete", f"PR #{number} not found"
+                  return "keep", f"could not check PR #{number}: HTTP {status}"
+              # Older preview branches were named preview/<head-branch>.
+              branch = name[len("preview/"):]
+              owner = repo.split("/")[0]
+              query = urllib.parse.quote(f"{owner}:{branch}", safe="")
+              status, data = call(f"{gh_api}/repos/{repo}/pulls?state=all&head={query}", gh_headers)
+              if status == 200 and isinstance(data, list):
+                  if any(pr.get("state") == "open" for pr in data):
+                      return "keep", f"open PR exists for branch {branch}"
+                  if data:
+                      return "delete", f"all PRs for branch {branch} are closed"
+                  return "delete", f"no PR found for branch {branch}"
+              return "keep", f"could not check PRs for branch {branch}: HTTP {status}"
+
+
+          status, data = call(f"{neon_api}/branches?limit=1000", neon_headers)
+          if status != 200:
+              print(f"::error::Neon API returned HTTP {status} when listing branches.")
+              print(data.get("message", ""))
+              sys.exit(1)
+
+          print(f"Project: {project_id}")
+          print(f"Dry run: {dry_run}")
+
+          deleted = 0
+          kept = 0
+          failed = 0
+          for branch in data.get("branches", []):
+              name = branch.get("name", "")
+              branch_id = branch.get("id", "")
+              if not name.startswith("preview/") or branch.get("default"):
+                  continue
+              action, reason = check_pr(name)
+              print(f"Preview branch: {name} ({branch_id}): {reason} -> {action}", flush=True)
+              if action != "delete":
+                  kept += 1
+                  continue
+              if dry_run:
+                  print("  Dry run: not deleted.", flush=True)
+                  continue
+              status, err = call(f"{neon_api}/branches/{branch_id}", neon_headers, method="DELETE")
+              if status in (200, 204):
+                  print("  Deleted.", flush=True)
+                  deleted += 1
+              else:
+                  print(f"::error::Failed to delete {name} ({branch_id}): HTTP {status} {err.get('message', '')}", flush=True)
+                  failed += 1
+
+          print(f"Summary: deleted={deleted}, kept={kept}, failed={failed}")
+          if failed:
+              sys.exit(1)
+          PY
