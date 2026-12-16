@@ -120,6 +120,8 @@ Postgres + Cloudflare. Vercel + Neon diverges in these ways:
 
 Location: `.github/workflows/neon_workflow.yml`.
 
+A separate manual workflow, `.github/workflows/neon-cleanup.yml`, lists and deletes old `preview/` branches in Neon. Run it from Actions > Clean up old Neon preview branches > Run workflow. It defaults to a dry run (lists only) and only touches `preview/` branches older than `older_than_days` (default 14). It reports each branch before it deletes it.
+
 ### What it does
 
 - On `pull_request` **opened / reopened / synchronize**: creates a temporary Neon

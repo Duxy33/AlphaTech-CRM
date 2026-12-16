@@ -1,0 +1,129 @@
+name: Clean up old Neon preview branches
+
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: List matching preview branches without deleting them
+        type: boolean
+        default: true
+      older_than_days:
+        description: Only touch preview branches created at least this many days ago
+        type: number
+        default: 14
+
+concurrency:
+  group: neon-preview-cleanup
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  cleanup:
+    name: List and delete old preview branches
+    runs-on: ubuntu-latest
+    steps:
+      - name: Validate required settings
+        env:
+          NEON_PROJECT_ID: ${{ vars.NEON_PROJECT_ID }}
+          NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
+        run: |
+          if [[ -z "$NEON_PROJECT_ID" ]]; then
+            echo "::error::Missing NEON_PROJECT_ID repository variable. Set it in Settings > Secrets and variables > Actions > Variables."
+            exit 1
+          fi
+          if [[ -z "$NEON_API_KEY" ]]; then
+            echo "::error::Missing NEON_API_KEY repository secret. Set it in Settings > Secrets and variables > Actions > Secrets."
+            exit 1
+          fi
+
+      - name: List and delete old preview branches
+        env:
+          NEON_PROJECT_ID: ${{ vars.NEON_PROJECT_ID }}
+          NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          OLDER_THAN_DAYS: ${{ inputs.older_than_days }}
+        run: |
+          set -euo pipefail
+          api="https://console.neon.tech/api/v2/projects/$NEON_PROJECT_ID"
+          echo "Project: $NEON_PROJECT_ID"
+          echo "Older than: $OLDER_THAN_DAYS days"
+          echo "Dry run: $DRY_RUN"
+
+          response="$(curl -sS -w '\n%{http_code}' -H "Authorization: Bearer $NEON_API_KEY" -H "Accept: application/json" "$api/branches?limit=1000")" || {
+            echo "::error::Could not reach the Neon API."
+            exit 1
+          }
+          status="${response##*$'\n'}"
+          body="${response%$'\n'*}"
+          if [[ "$status" != "200" ]]; then
+            echo "::error::Neon API returned HTTP $status when listing branches."
+            echo "$body"
+            exit 1
+          fi
+          printf '%s' "$body" > "$RUNNER_TEMP/branches.json"
+
+          python3 - "$RUNNER_TEMP/branches.json" "$OLDER_THAN_DAYS" > "$RUNNER_TEMP/candidates.tsv" <<'PY'
+          import datetime
+          import json
+          import sys
+
+          path = sys.argv[1]
+          days = float(sys.argv[2])
+          now = datetime.datetime.now(datetime.timezone.utc)
+
+          with open(path, encoding="utf-8") as fh:
+              data = json.load(fh)
+
+          for branch in data.get("branches", []):
+              name = branch.get("name", "")
+              if not name.startswith("preview/") or branch.get("default"):
+                  continue
+              created = branch.get("created_at") or ""
+              try:
+                  created_at = datetime.datetime.fromisoformat(created.replace("Z", "+00:00"))
+                  age = (now - created_at).total_seconds() / 86400
+                  age_text = f"{age:.1f}"
+                  action = "delete" if age >= days else "skip-too-young"
+              except ValueError:
+                  age_text = "?"
+                  action = "skip-unknown-age"
+              print("\t".join([branch["id"], name, created or "?", age_text, action]))
+          PY
+
+          if [[ ! -s "$RUNNER_TEMP/candidates.tsv" ]]; then
+            echo "No preview/ branches found. Nothing to delete."
+            exit 0
+          fi
+
+          deleted=0
+          failed=0
+          kept=0
+          while IFS=$'\t' read -r id name created age action; do
+            echo "Preview branch: $name (id: $id), created: $created, age: $age days -> $action"
+            if [[ "$action" != "delete" ]]; then
+              kept=$((kept + 1))
+              continue
+            fi
+            if [[ "$DRY_RUN" == "true" ]]; then
+              echo "  Dry run: not deleted."
+              continue
+            fi
+            code="$(curl -sS -o /dev/null -w '%{http_code}' -X DELETE \
+              -H "Authorization: Bearer $NEON_API_KEY" \
+              -H "Accept: application/json" \
+              "$api/branches/$id")" || code="error"
+            if [[ "$code" == "200" || "$code" == "204" ]]; then
+              echo "  Deleted."
+              deleted=$((deleted + 1))
+            else
+              echo "::error::Failed to delete $name ($id): HTTP $code"
+              failed=$((failed + 1))
+            fi
+          done < "$RUNNER_TEMP/candidates.tsv"
+
+          echo "Summary: deleted=$deleted, kept=$kept, failed=$failed"
+          if [[ "$failed" -gt 0 ]]; then
+            exit 1
+          fi
