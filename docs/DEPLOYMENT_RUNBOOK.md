@@ -354,7 +354,6 @@ workflow needs two repository settings that are **never** stored in source code:
 | --- | --- | --- | --- |
 | `NEON_API_KEY` | Secret | Settings → Secrets and variables → Actions → Secrets | Neon API key with branch create/delete permission for the target project. |
 | `NEON_PROJECT_ID` | Variable | Settings → Secrets and variables → Actions → Variables | Neon project ID (e.g. `aged-wildflower-123456`). |
-| `NEON_PARENT_BRANCH` | Variable (optional) | Settings → Secrets and variables → Actions → Variables | Parent branch name for preview branches. Leave unset to use the project's default Neon branch. |
 
 The workflow fails fast with a clear message if either is missing. If the team
 stays with Render Postgres, this workflow is not needed.

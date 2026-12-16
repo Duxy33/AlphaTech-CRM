@@ -59,20 +59,24 @@ jobs:
         env:
           NEON_PROJECT_ID: ${{ vars.NEON_PROJECT_ID }}
           NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
-          NEON_PARENT_BRANCH: ${{ vars.NEON_PARENT_BRANCH }}
         run: |
-          if [[ -n "$NEON_PARENT_BRANCH" ]]; then
-            echo "Using configured parent branch: $NEON_PARENT_BRANCH"
-            echo "name=$NEON_PARENT_BRANCH" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          branches="$(curl -fsS -H "Authorization: Bearer $NEON_API_KEY" -H "Accept: application/json" "https://console.neon.tech/api/v2/projects/$NEON_PROJECT_ID/branches?limit=1000")" || {
-            echo "::error::Could not list Neon branches. Check NEON_PROJECT_ID and NEON_API_KEY."
+          response="$(curl -sS -w '\n%{http_code}' -H "Authorization: Bearer $NEON_API_KEY" -H "Accept: application/json" "https://console.neon.tech/api/v2/projects/$NEON_PROJECT_ID/branches?limit=1000")" || {
+            echo "::error::Could not reach the Neon API."
             exit 1
           }
-          parent="$(printf '%s' "$branches" | python3 -c 'import json, sys; data = json.load(sys.stdin); names = [b["name"] for b in data.get("branches", []) if b.get("default")]; print(names[0] if names else "")')"
+          status="${response##*$'\n'}"
+          body="${response%$'\n'*}"
+          if [[ "$status" != "200" ]]; then
+            echo "::error::Neon API returned HTTP $status when listing branches."
+            echo "$body"
+            exit 1
+          fi
+          parent="$(printf '%s' "$body" | python3 -c 'import json, sys; data = json.load(sys.stdin); names = [b["name"] for b in data.get("branches", []) if b.get("default")]; print(names[0] if names else "")')" || {
+            echo "::error::Could not read the Neon API response."
+            exit 1
+          }
           if [[ -z "$parent" ]]; then
-            echo "::error::Could not find the Neon default branch. Set the repository variable NEON_PARENT_BRANCH to the parent branch name."
+            echo "::error::No default branch found in the Neon project."
             exit 1
           fi
           echo "Neon default branch: $parent"
